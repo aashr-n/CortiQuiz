@@ -16,6 +16,7 @@ Left/right hemisphere equivalents are treated as the same answer (e.g., picking 
 Options that have both left and right versions are merged into a single choice (e.g., "putamen (left/right)").
 After answering, you see immediate green/red feedback and the correct answer if wrong.
 A running score is tracked in the top bar.
+The 3D Quiz has a second format, "Find it", picked from the toolbar (the choice is remembered): it names a structure ("Find the putamen") and you tap it in the 3D brain. Either hemisphere counts and the first tap is final; a wrong tap turns red and the answer turns green and pulses. Structures outside the chosen region are faint ghosts that taps pass through, and "Show me" gives up on a question. The menu's "Review N due" always opens the Name it format.
 Explore Mode — Free Exploration
 A sandbox for browsing the entire brain. Every structure from the atlas is loaded into one interactive 3D scene.
 

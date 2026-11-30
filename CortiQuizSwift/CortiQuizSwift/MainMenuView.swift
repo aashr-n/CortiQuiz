@@ -31,7 +31,7 @@ enum AppMode: String, CaseIterable, Identifiable, Hashable {
     var subtitle: String {
         switch self {
         case .learn: return "Flashcards at your own pace"
-        case .quiz: return "Name structures in 3D"
+        case .quiz: return "Name or find in 3D"
         case .mriQuiz: return "Name them on slices"
         case .explore: return "Every structure in 3D"
         case .mri: return "Scroll through slices"
@@ -42,7 +42,7 @@ enum AppMode: String, CaseIterable, Identifiable, Hashable {
     @ViewBuilder var destination: some View {
         switch self {
         case .learn: LearnView()
-        case .quiz: QuizView()
+        case .quiz: QuizModeView()
         case .mriQuiz: MRIQuizView()
         case .explore: ExploreView()
         case .mri: MRIView()
@@ -94,6 +94,8 @@ private struct MenuScreen: View {
     private let store = ProgressStore.shared
     /// The study scope Learn and the quizzes share; "Review" sets it to the due cards.
     @AppStorage(StudyScope.storageKey) private var studyScope: StudyScope = .region(.all)
+    /// "Review" opens the Name it format, which can ask just the due structures.
+    @AppStorage(QuizFormat.storageKey) private var quizFormat: QuizFormat = .name
 
     var body: some View {
         GeometryReader { geo in
@@ -148,6 +150,7 @@ private struct MenuScreen: View {
                 if dueCount > 0 {
                     ReviewButton(count: dueCount) {
                         studyScope = .due
+                        quizFormat = .name
                         open(.quiz)
                     }
                 }
