@@ -13,13 +13,13 @@ concurrency:
 jobs:
   build-test:
     runs-on: macos-26
-    timeout-minutes: 45
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v4
 
       - name: Select newest Xcode 26
         run: |
-          XC=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)
+          XC=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | grep -vi beta | sort -V | tail -1)
           echo "Using $XC"
           sudo xcode-select -s "$XC/Contents/Developer"
           xcodebuild -version
@@ -54,6 +54,7 @@ jobs:
             -scheme CortiQuizSwift \
             -destination "platform=iOS Simulator,id=${{ steps.sim.outputs.UDID }}" \
             -only-testing:CortiQuizSwiftTests \
+            -parallel-testing-enabled NO \
             CODE_SIGNING_ALLOWED=NO test 2>&1 | tee xcodebuild.log | xcbeautify --renderer github-actions
 
       - name: Build UI tests (compile only)
