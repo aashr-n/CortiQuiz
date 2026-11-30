@@ -108,7 +108,8 @@ final class MRIQuizViewModel {
         isPreparing = true
 
         let target = structures[pick.index]
-        let targetIndex = pick.index
+        // Every piece of the target (same exact name) lights up, not only the picked one.
+        let targetIndices = structures.indices.filter { structures[$0].name == target.name }
         let axis = pick.axis
         let slice = pick.slice
         let dimmed = dimmedColors
@@ -119,11 +120,11 @@ final class MRIQuizViewModel {
                 r.setCut(coord: slice.cutCoord)
                 // Bright frame: target white, everything else dimmed.
                 var colors = dimmed
-                colors[targetIndex] = SceneColors.mriTarget
+                for i in targetIndices { colors[i] = SceneColors.mriTarget }
                 r.setColors(colors)
                 let bright = r.snapshot(size: MRISlicing.sharpSnapshotSize)
                 // Dim frame: only the target changes color (cross-fades into a pulse).
-                r.setColor(SceneColors.mriTargetDim, at: targetIndex)
+                for i in targetIndices { r.setColor(SceneColors.mriTargetDim, at: i) }
                 return (bright: bright, dim: r.snapshot(size: MRISlicing.sharpSnapshotSize))
             }
             guard let frames else { return }
@@ -183,14 +184,15 @@ final class MRIQuizViewModel {
     }
 
     private func showFeedbackOnMiniBrain(chosen: String) {
-        guard let correctID = currentTargetID else { return }
+        guard let target = currentTarget else { return }
+        let correctIDs = structures.itemIDs(of: target)
         // Like Normal Mode, a wrong pick lights up both hemispheres of that structure.
         let wrongIDs: Set<String> = chosen == correctAnswer
             ? []
             : Set(structures.filter { $0.baseName == chosen }.map(\.id))
 
         for (id, node) in miniNodes {
-            if id == correctID {
+            if correctIDs.contains(id) {
                 MiniBrainBuilder.highlight(node, color: SceneColors.correct.withAlphaComponent(0.9))
             } else if wrongIDs.contains(id) {
                 MiniBrainBuilder.highlight(node, color: SceneColors.incorrect.withAlphaComponent(0.9))

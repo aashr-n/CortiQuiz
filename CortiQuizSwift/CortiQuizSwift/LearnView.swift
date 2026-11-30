@@ -10,8 +10,10 @@ fileprivate struct LearnCard: Identifiable, Hashable {
     var baseName: String { id }
     let nodeIDs: [String]
     let hierarchyPath: [String]
-    /// Highlights on both sides of the brain (left + right exist).
-    var hasPair: Bool { nodeIDs.count > 1 }
+    /// Highlights on both sides of the brain (left + right exist). Midline structures made
+    /// of several atlas pieces (vermis lobules, the third ventricle) share one name, so
+    /// they aren't pairs.
+    let hasPair: Bool
     var displayName: String { baseName.sentenceCased }
     /// Where it sits in the atlas; a pair's path drops "left"/"right".
     var breadcrumb: String { BrainStructure.breadcrumb(hierarchyPath, bothSides: hasPair) }
@@ -88,7 +90,8 @@ final class LearnViewModel {
             LearnCard(
                 id: base,
                 nodeIDs: members.map(\.id),
-                hierarchyPath: members.first?.hierarchyPath ?? []
+                hierarchyPath: members.first?.hierarchyPath ?? [],
+                hasPair: Set(members.map(\.name)).count > 1
             )
         }
 

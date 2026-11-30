@@ -12,8 +12,9 @@
 ## Files
 | File | Purpose |
 |------|---------|
-| `BrainStructure.swift` | JSON decoding (`AtlasEntry`) + domain model (`BrainStructure`, `baseName` for L/R pairing) |
-| `AtlasLoader.swift` | Parses `atlasStructure.json` once (lazy static), builds hierarchy; maps atlas `models/X.vtk` to the bundled `X.cqmesh` |
+| `BrainStructure.swift` | JSON decoding (`AtlasEntry`) + domain model (`BrainStructure`, `baseName` for L/R pairing, `itemIDs(of:)`: every piece sharing a structure's exact name) |
+| `AnatomyNames.swift` | Atlas names → standard anatomy (cerebellar lobule codes like "V-l" → "left anterior lobe of cerebellar hemisphere (III–V)", DK labels like "ambiens gyrus" → "entorhinal cortex"), group renames/merges/moves, and `legacyBaseNames` (old → new baseName, for migrating saved progress) |
+| `AtlasLoader.swift` | Parses `atlasStructure.json` once (lazy static), applies `AnatomyNames`, builds hierarchy; maps atlas `models/X.vtk` to the bundled `X.cqmesh` |
 | `MeshLoader.swift` | `MeshFile` (validates and reads the `.cqmesh` format into one `SCNGeometry`: positions, smooth normals, triangles, one Blinn material) + `ModelCache` (loads + deep-clones mesh nodes on a serial queue; geometry sits on the node itself) |
 | `BrainSceneLoader.swift` | Shared "brain-only structures → cloned nodes → bounds/centers" scene build used by every mode; honors task cancellation |
 | `SceneUtilities.swift` | `Background.run` (`@concurrent` off-main work), `NodeStyle` + `applyStyle`/`restyleNodes` (solid vs x-ray ghost), `applyGlow` (hero), `ExplodeLayout`, MRI cut-shader `SCNNode` helpers (`CutFaces`) |
@@ -44,6 +45,7 @@
 - `brainAtlas2017-01/` keeps the VTK models (mesh source), label map, 1 mm T1/T2 volumes, color tables, label info, transforms and JSON; the web viewer, the Slicer `.mrml` scene and the full-resolution T1/T2 volumes were removed (2026-11-30; still in git history)
 - iOS deployment target is 26.2; Swift 5 language mode with `SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor` and approachable concurrency
 - Quiz L/R merging strips prefixes from names for answer matching
+- **Items**: structures with the same exact name are one item (the atlas splits each cerebellar lobule into vermis halves and medial/lateral zones; `AnatomyNames` names the pieces alike). Every mode highlights all of an item's pieces (`itemIDs(of:)`); hemisphere pairs share a `baseName`. 255 structures, 119 items (baseNames)
 - Explode view: factor 0 is the natural layout (vertices are world-space; node positions are offsets)
 - SceneKit `orthographicScale` is half the visible height: the slice camera shows 190 mm across 512 px (`MRISlicing.pixelsPerUnit`)
 - SceneKit's `look(at:)` can't turn a node's default −Z view to face +Z (a 180° turn) and leaves it looking away; `MRISlicing.orientCamera` sets the camera basis directly

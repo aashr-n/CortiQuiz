@@ -139,20 +139,25 @@ final class MRIViewModel {
     }
 
     /// Highlight `structure` (nil clears) in the slice and the mini brain, and re-render.
+    /// Every piece of it (same exact name) is highlighted together.
     func select(_ structure: BrainStructure?) {
-        if structure != selected {
-            if let old = selected, let node = miniNodes[old.id] {
-                MiniBrainBuilder.highlight(node, color: nil)
+        if structure?.name != selected?.name {
+            if let old = selected {
+                for id in structures.itemIDs(of: old) {
+                    if let node = miniNodes[id] { MiniBrainBuilder.highlight(node, color: nil) }
+                }
             }
             selected = structure
-            if let structure, let node = miniNodes[structure.id] {
-                MiniBrainBuilder.highlight(node, color: SceneColors.selection)
+            if let structure {
+                for id in structures.itemIDs(of: structure) {
+                    if let node = miniNodes[id] { MiniBrainBuilder.highlight(node, color: SceneColors.selection) }
+                }
             }
             if structure != nil { Theme.tapHaptic() }
         }
         if let structure {
             sliceColors = zip(structures, dimmedColors).map { s, dimmed in
-                s.id == structure.id ? SceneColors.selection : dimmed
+                s.name == structure.name ? SceneColors.selection : dimmed
             }
         } else {
             sliceColors = sliceRenderer?.baseColors ?? []

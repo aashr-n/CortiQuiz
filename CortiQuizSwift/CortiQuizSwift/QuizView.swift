@@ -24,6 +24,9 @@ final class QuizViewModel {
     private var structuresByBaseName: [String: [BrainStructure]] = [:]
     private var baseNames: [String] = []
     private var structureNodes: [String: SCNNode] = [:]
+    /// Every piece of the current target (same exact name, e.g. a cerebellar lobule's
+    /// medial and lateral parts); they highlight as one structure.
+    private var targetIDs: Set<String> = []
     private var explodeLayout = ExplodeLayout()
     private var hasLoaded = false
 
@@ -72,6 +75,7 @@ final class QuizViewModel {
         showingFeedback = false
         setExplode(0)
         currentTarget = target
+        targetIDs = structures.itemIDs(of: target)
         correctAnswer = target.baseName
         options = QuizOptionBuilder.makeOptions(target: target, pool: structures)
         updateNodeStates()
@@ -86,7 +90,12 @@ final class QuizViewModel {
             exclude: session.asked
         ) else { return nil }
         session.markAsked(base)
-        return structuresByBaseName[base]?.randomElement()
+        // A random side, not a random piece, so a side split into several atlas pieces
+        // isn't asked more often than its twin.
+        guard let members = structuresByBaseName[base],
+              let name = Set(members.map(\.name)).randomElement()
+        else { return nil }
+        return members.first { $0.name == name }
     }
 
     func answer(_ choice: String) {
@@ -107,14 +116,14 @@ final class QuizViewModel {
     }
 
     private func updateNodeStates() {
-        let targetID = currentTarget?.id
+        let targetIDs = self.targetIDs
         let feedback = showingFeedback
         let selected = selectedAnswer
         let selectedIsCorrect = selected == correctAnswer
 
         // No fade for the first question: the scene isn't on screen yet.
         restyleNodes(structureNodes, duration: isLoading ? 0 : 0.25) { id in
-            if id == targetID {
+            if targetIDs.contains(id) {
                 return .solid(feedback ? SceneColors.correct : SceneColors.target)
             }
             if feedback, let selected, structuresByID[id]?.baseName == selected {
@@ -123,7 +132,8 @@ final class QuizViewModel {
             return .ghost
         }
         // Draw the eye to a new question's structure; small ones are easy to miss.
-        if let targetID, let node = structureNodes[targetID] {
+        for id in targetIDs {
+            guard let node = structureNodes[id] else { continue }
             if feedback { node.stopPulse() } else { node.pulseHighlight() }
         }
     }

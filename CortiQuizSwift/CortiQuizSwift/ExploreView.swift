@@ -24,7 +24,10 @@ final class ExploreViewModel {
     var searchResults: [BrainStructure] {
         guard !searchQuery.isEmpty else { return [] }
         let q = searchQuery.lowercased()
-        return Array(brainStructures.filter { $0.name.lowercased().contains(q) }.prefix(10))
+        // One row per item: pieces of one structure share its name.
+        var seen: Set<String> = []
+        let matches = brainStructures.filter { $0.name.lowercased().contains(q) && seen.insert($0.name).inserted }
+        return Array(matches.prefix(10))
     }
 
     /// Builds the scene off the main actor. Runs from SwiftUI's `.task`, so leaving the
@@ -56,8 +59,10 @@ final class ExploreViewModel {
         Theme.tapHaptic()
         selectedStructure = structure
         hasSelected = true
+        // Every piece of the structure (same exact name) is selected together.
+        let ids = brainStructures.itemIDs(of: structure)
         restyleNodes(structureNodes) { id in
-            id == structure.id ? .solid(SceneColors.selection) : .ghost
+            ids.contains(id) ? .solid(SceneColors.selection) : .ghost
         }
     }
 
@@ -66,7 +71,8 @@ final class ExploreViewModel {
     /// in front of it.
     func handleTap(_ hits: [SCNHitTestResult]) {
         let ids = hits.compactMap { structureID(for: $0.node) }
-        let preferred = ids.first { $0 == selectedStructure?.id }
+        let selectedIDs = selectedStructure.map { brainStructures.itemIDs(of: $0) } ?? []
+        let preferred = ids.first { selectedIDs.contains($0) }
         if let id = preferred ?? ids.first, let structure = structuresByID[id] {
             select(structure)
         }

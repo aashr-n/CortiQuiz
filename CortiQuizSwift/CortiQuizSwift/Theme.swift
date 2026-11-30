@@ -159,8 +159,7 @@ nonisolated enum SceneColors {
 
 extension String {
     /// Atlas names are lowercase ("left putamen"); the UI shows them in sentence case.
-    /// Names that already start with a capital (cerebellar lobules like "VIIA crusI-l1")
-    /// are left alone.
+    /// Names that already start with a capital are left alone.
     nonisolated var sentenceCased: String {
         guard let first, first.isLowercase else { return self }
         return first.uppercased() + dropFirst()

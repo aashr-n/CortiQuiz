@@ -63,6 +63,8 @@ nonisolated struct AtlasEntry: Decodable {
 
 nonisolated struct BrainStructure: Identifiable, Hashable, Sendable {
     let id: String
+    /// Anatomical name ("left crus I (VIIA)"), standardized by `AnatomyNames`. Atlas pieces
+    /// of one structure share it; see `itemIDs(of:)`.
     let name: String
     let color: Color
     let modelFileName: String?
@@ -125,4 +127,16 @@ nonisolated struct BrainStructure: Identifiable, Hashable, Sendable {
     
     func hash(into hasher: inout Hasher) { hasher.combine(id) }
     static func == (lhs: BrainStructure, rhs: BrainStructure) -> Bool { lhs.id == rhs.id }
+}
+
+// MARK: - Items
+
+extension Collection where Element == BrainStructure {
+    /// IDs of every structure that is the same item as `structure`: all atlas pieces with
+    /// its exact (sided) name, such as the medial and lateral zones of a cerebellar lobule
+    /// or both halves of a vermis lobule (`AnatomyNames` gives them one name). Highlight
+    /// these together. Both hemispheres of a pair share a `baseName`, not a name.
+    nonisolated func itemIDs(of structure: BrainStructure) -> Set<String> {
+        Set(filter { $0.name == structure.name }.map(\.id))
+    }
 }

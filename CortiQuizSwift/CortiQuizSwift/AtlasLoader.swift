@@ -29,11 +29,31 @@ nonisolated enum AtlasLoader {
             }
         }
         
-        // Build structures
+        // Parent of every structure and group, after AnatomyNames' regrouping: a merged
+        // group's members join the group it merges into, and moved groups change parent.
+        var parentMap: [String: String] = [:]
+        for e in entries where e.type == "Group" {
+            let group = AnatomyNames.mergedGroups[e.id] ?? e.id
+            for m in e.member ?? [] { parentMap[m] = group }
+        }
+        for (group, parent) in AnatomyNames.movedGroups { parentMap[group] = parent }
+
+        // Merged groups leave the hierarchy; each kept group lists its members after regrouping.
+        let kept = entries.filter {
+            ($0.type == "Structure" || $0.type == "Group") && AnatomyNames.mergedGroups[$0.id] == nil
+        }
+        var membersByGroup: [String: [String]] = [:]
+        for e in kept {
+            if let parent = parentMap[e.id] { membersByGroup[parent, default: []].append(e.id) }
+        }
+
+        // Build structures. Names are standardized here, so baseName, breadcrumbs and quiz
+        // answers all use anatomical names (see AnatomyNames).
         var structures: [BrainStructure] = []
-        for e in entries where e.type == "Structure" || e.type == "Group" {
+        for e in kept {
             let isGroup = e.type == "Group"
-            let name = e.annotation?.name ?? e.id.replacingOccurrences(of: "#", with: "")
+            let atlasName = e.annotation?.name ?? e.id.replacingOccurrences(of: "#", with: "")
+            let name = AnatomyNames.name(id: e.id, atlasName: atlasName, isGroup: isGroup)
             let color = Color.fromRGB(e.renderOption?.color)
             
             var modelFile: String? = nil
@@ -53,22 +73,18 @@ nonisolated enum AtlasLoader {
                 modelFileName: modelFile,
                 hierarchyPath: [],
                 isGroup: isGroup,
-                memberIDs: e.member ?? []
+                memberIDs: membersByGroup[e.id] ?? [],
+                parentID: parentMap[e.id]
             ))
         }
         
         // Build hierarchy paths
         let structByID = Dictionary(structures.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        var parentMap: [String: String] = [:]
-        for s in structures where s.isGroup {
-            for m in s.memberIDs { parentMap[m] = s.id }
-        }
-        
         for i in structures.indices {
-            structures[i].parentID = parentMap[structures[i].id]
             var path: [String] = []
             var current = structures[i].id
-            while let pid = parentMap[current], let parent = structByID[pid] {
+            // The depth cap stops a cycle a bad regrouping entry could create.
+            while path.count < 32, let pid = parentMap[current], let parent = structByID[pid] {
                 path.insert(parent.name, at: 0)
                 current = pid
             }
