@@ -51,11 +51,11 @@ struct AboutView: View {
                     LabeledContent("Questions Answered", value: "\(store.totalAnswered)")
                     LabeledContent("Structures Mastered", value: "\(store.masteredCount)")
                     Button("Reset Progress", role: .destructive) { confirmingReset = true }
-                        .disabled(store.totalAnswered == 0 && store.reviewQueue.isEmpty)
+                        .disabled(!store.hasProgress && store.decks.isEmpty)
                 } header: {
                     Text("Progress")
                 } footer: {
-                    Text("Resetting clears your quiz history, best streak, and review list.")
+                    Text("Resetting clears your quiz history, review schedule, best streak, review list, and Learn decks.")
                 }
 
                 Section("Appearance") {

@@ -29,6 +29,10 @@ fileprivate struct LearnCard: Identifiable, Hashable {
 /// Flashcard study mode: one structure is highlighted in the ghost brain, you try
 /// to recall it, then reveal the answer and self-rate. No score, no time pressure —
 /// "Study again" simply re-queues the card until you mark it known.
+///
+/// One deck per region (`StudyRegion`), ordered flagged → due → unseen → the rest. Where a
+/// deck stands is saved after every card (`ProgressStore.saveDeck`), so leaving and coming
+/// back resumes it; a finished deck starts a fresh pass next time.
 @MainActor @Observable
 final class LearnViewModel {
     var scene = SCNScene()
@@ -41,24 +45,32 @@ final class LearnViewModel {
     var revealed = false
     var hintShown = false
     var sessionComplete = false
+    /// The deck being studied; the view persists it (`StudyScope.storageKey`).
+    private(set) var region: StudyRegion = .all
 
-    fileprivate private(set) var cards: [LearnCard] = []
+    /// Every card, by baseName.
+    private var cardsByName: [String: LearnCard] = [:]
+    /// Each region's card names, sorted.
+    private var namesByRegion: [StudyRegion: [String]] = [:]
+    /// Cards still to come this pass, after the current one.
     private var queue: [LearnCard] = []
-    private(set) var learned: Set<String> = []
+    /// Cards marked "Got it" this pass, in order.
+    private(set) var learned: [String] = []
     /// Cards that needed more than one look this pass (study-again presses).
-    private(set) var struggled: Set<String> = []
+    private(set) var struggled: [String] = []
 
-    var totalCount: Int { cards.count }
+    var totalCount: Int { namesByRegion[region]?.count ?? 0 }
     var learnedCount: Int { learned.count }
 
     private var structureNodes: [String: SCNNode] = [:]
     private var explodeLayout = ExplodeLayout()
     private var hasLoaded = false
 
-    /// Builds the scene off the main actor. Runs from SwiftUI's `.task`, so leaving the
-    /// screen mid-load cancels it and a later visit starts over.
-    func load() async {
+    /// Builds the scene off the main actor and opens `region`'s deck. Runs from SwiftUI's
+    /// `.task`, so leaving the screen mid-load cancels it and a later visit starts over.
+    func load(region: StudyRegion) async {
         guard !hasLoaded else { return }
+        self.region = region
         let loaded = await Background.run {
             BrainSceneLoader.load { node, _ in
                 node.applyStyle(.ghost)
@@ -75,40 +87,120 @@ final class LearnViewModel {
         scene = loaded.scene
         structureNodes = loaded.nodes
         explodeLayout = loaded.explodeLayout
-        buildDeck(from: loaded.structures)
-        startSession()
+        buildCards(from: loaded.structures)
+        openDeck()
         isLoading = false
     }
 
-    /// Merge hemisphere pairs into one card per base name, then order so structures
-    /// flagged for review or missed in the quizzes surface first.
-    private func buildDeck(from structures: [BrainStructure]) {
-        var grouped: [String: [BrainStructure]] = [:]
-        for s in structures { grouped[s.baseName, default: []].append(s) }
-
-        let built: [LearnCard] = grouped.map { base, members in
-            LearnCard(
+    /// Merge hemisphere pairs into one card per base name, and file each under its region.
+    private func buildCards(from structures: [BrainStructure]) {
+        var cards: [String: LearnCard] = [:]
+        var byRegion: [StudyRegion: [String]] = [:]
+        for (base, members) in Dictionary(grouping: structures, by: \.baseName) {
+            cards[base] = LearnCard(
                 id: base,
                 nodeIDs: members.map(\.id),
                 hierarchyPath: members.first?.hierarchyPath ?? [],
                 hasPair: Set(members.map(\.name)).count > 1
             )
+            byRegion[.all, default: []].append(base)
+            if let first = members.first, let home = StudyRegion.region(of: first) {
+                byRegion[home, default: []].append(base)
+            }
         }
-
-        let store = ProgressStore.shared
-        let priority = Set(store.reviewQueue + store.weakestStructures(limit: 8))
-        let priorityCards = built.filter { priority.contains($0.baseName) }.shuffled()
-        let restCards = built.filter { !priority.contains($0.baseName) }.shuffled()
-        cards = priorityCards + restCards
+        cardsByName = cards
+        namesByRegion = byRegion.mapValues { $0.sorted() }
     }
 
-    func startSession() {
-        learned = []
-        struggled = []
+    // MARK: Decks
+
+    /// Cards in each region, for the scope menu.
+    var scopeCounts: [StudyScope: Int] {
+        var counts: [StudyScope: Int] = [:]
+        for region in StudyRegion.allCases { counts[.region(region)] = namesByRegion[region]?.count ?? 0 }
+        return counts
+    }
+
+    /// The scope menu's line under a region: how far its deck has come, if started.
+    func deckDetail(for scope: StudyScope) -> String? {
+        guard let deckRegion = scope.region else { return nil }
+        let total = namesByRegion[deckRegion]?.count ?? 0
+        if deckRegion == region {
+            return sessionComplete ? "Deck complete" : "\(learned.count) of \(total) learned"
+        }
+        guard let saved = ProgressStore.shared.deck(for: deckRegion) else { return nil }
+        if saved.isComplete { return "Deck complete" }
+        return saved.learned.isEmpty ? nil : "\(saved.learned.count) of \(total) learned"
+    }
+
+    /// Switch to another region's deck, where it was left. The current deck is already saved.
+    func changeRegion(_ newRegion: StudyRegion) {
+        guard newRegion != region, !isLoading else { return }
+        region = newRegion
+        openDeck()
+    }
+
+    /// Resume the region's saved pass, or start a fresh one if there's none or it's done.
+    private func openDeck() {
         sessionComplete = false
         setExplode(0)
-        queue = cards
+        let names = namesByRegion[region] ?? []
+        let inDeck = Set(names)
+
+        if let saved = ProgressStore.shared.deck(for: region), !saved.isComplete {
+            learned = Self.unique(saved.learned.filter(inDeck.contains))
+            struggled = Self.unique(saved.struggled.filter(inDeck.contains))
+            let done = Set(learned)
+            var order = Self.unique(saved.remaining.filter { inDeck.contains($0) && !done.contains($0) })
+            // Cards the saved pass doesn't know (the atlas changed) go last.
+            let known = done.union(order)
+            order += studyOrder(names.filter { !known.contains($0) })
+            queue = order.compactMap { cardsByName[$0] }
+            if !queue.isEmpty {
+                advance()
+                return
+            }
+        }
+        startPass()
+    }
+
+    /// A fresh pass through the current region's deck: flagged, due, unseen, then the rest.
+    func startSession() {
+        sessionComplete = false
+        setExplode(0)
+        startPass()
+    }
+
+    private func startPass() {
+        learned = []
+        struggled = []
+        queue = studyOrder(namesByRegion[region] ?? []).compactMap { cardsByName[$0] }
         advance()
+    }
+
+    private func studyOrder(_ names: [String]) -> [String] {
+        let store = ProgressStore.shared
+        return StudyOrder.arrange(
+            names,
+            flagged: store.reviewQueue,
+            due: store.dueBaseNames(),
+            unseen: Set(names.filter { store.isUnseen($0) })
+        )
+    }
+
+    /// `names` without repeats, first occurrence kept.
+    private static func unique(_ names: [String]) -> [String] {
+        var seen: Set<String> = []
+        return names.filter { seen.insert($0).inserted }
+    }
+
+    /// Save where the deck stands: the card on screen first, then the queue.
+    private func saveDeck() {
+        let remaining = (currentCard.map { [$0.baseName] } ?? []) + queue.map(\.baseName)
+        ProgressStore.shared.saveDeck(
+            DeckProgress(remaining: remaining, learned: learned, struggled: struggled),
+            for: region
+        )
     }
 
     func reveal() {
@@ -124,11 +216,12 @@ final class LearnViewModel {
         hintShown = true
     }
 
-    /// Mark the current card learned and move on.
+    /// Mark the current card learned (it's due tomorrow if it was new or due) and move on.
     func markKnown() {
         guard let card = currentCard else { return }
         Theme.successHaptic()
-        learned.insert(card.baseName)
+        if !learned.contains(card.baseName) { learned.append(card.baseName) }
+        ProgressStore.shared.markLearned(card.baseName)
         advance()
     }
 
@@ -137,7 +230,7 @@ final class LearnViewModel {
     func markReview() {
         guard let card = currentCard else { return }
         Theme.tapHaptic()
-        struggled.insert(card.baseName)
+        if !struggled.contains(card.baseName) { struggled.append(card.baseName) }
         ProgressStore.shared.flagForReview(card.baseName)
         queue.append(card)
         advance()
@@ -148,10 +241,12 @@ final class LearnViewModel {
         hintShown = false
         guard !queue.isEmpty else {
             currentCard = nil
+            saveDeck()
             sessionComplete = true
             return
         }
         currentCard = queue.removeFirst()
+        saveDeck()
         applyHighlight()
     }
 
@@ -180,6 +275,9 @@ final class LearnViewModel {
 
 struct LearnView: View {
     @State private var vm = LearnViewModel()
+    /// Shared with the quizzes. Learn studies regions; with "Due now" saved it opens the
+    /// all-regions deck (which puts due cards first) and leaves the saved scope alone.
+    @AppStorage(StudyScope.storageKey) private var storedScope: StudyScope = .region(.all)
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// About the taller face (the answer), so revealing doesn't resize the stage.
     @ScaledMetric(relativeTo: .title2) private var cardHeight: CGFloat = 150
@@ -214,11 +312,29 @@ struct LearnView: View {
                 }
             }
         }
-        .navigationSubtitle(vm.isLoading ? "" : "\(vm.learnedCount) of \(vm.totalCount) learned")
+        .navigationSubtitle(vm.isLoading ? "" : subtitle)
+        .toolbar {
+            if !vm.isLoading && !vm.loadFailed {
+                ToolbarItem(placement: .topBarTrailing) {
+                    ScopeMenu(
+                        scope: Binding(get: { .region(vm.region) }, set: { if let region = $0.region { vm.changeRegion(region) } }),
+                        counts: vm.scopeCounts,
+                        detail: { vm.deckDetail(for: $0) }
+                    )
+                }
+            }
+        }
+        .onChange(of: vm.region) { _, region in storedScope = .region(region) }
         .sessionSummary(isPresented: $vm.sessionComplete) { done in
             completionSummary(onDone: done)
         }
-        .task { await vm.load() }
+        .task { await vm.load(region: storedScope.region ?? .all) }
+    }
+
+    /// "3 of 18 learned", led by the region when it isn't every region.
+    private var subtitle: String {
+        let progress = "\(vm.learnedCount) of \(vm.totalCount) learned"
+        return vm.region == .all ? progress : "\(vm.region.title) · \(progress)"
     }
 
     // MARK: Study card (front = recall prompt, back = answer + self-rating)
@@ -330,7 +446,9 @@ struct LearnView: View {
             VStack(spacing: 4) {
                 Text("Deck Complete")
                     .font(Theme.displayFont)
-                Text("You worked through all \(vm.totalCount) structures.")
+                Text(vm.region == .all
+                     ? "You worked through all \(vm.totalCount) structures."
+                     : "\(vm.region.title): you worked through all \(vm.totalCount) structures.")
                     .font(Theme.bodyFont)
                     .foregroundStyle(Theme.textSecondary)
             }

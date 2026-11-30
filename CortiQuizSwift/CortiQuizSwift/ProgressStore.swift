@@ -3,8 +3,9 @@ import SwiftUI
 // MARK: - Progress Store
 
 /// Lightweight, persistent learning record shared by every study mode.
-/// Tracks per-structure accuracy (so we can surface weak spots), lifetime totals, the best
-/// single-session streak, and the structures Learn mode flagged for review.
+/// Tracks per-structure accuracy, a spaced-repetition schedule per structure
+/// (`CardState`, see `ReviewScheduler`), lifetime totals, the best single-session streak,
+/// the structures Learn mode flagged for review, and where each Learn deck stands.
 /// Backed by `UserDefaults` as a single JSON blob.
 @MainActor
 @Observable
@@ -19,6 +20,11 @@ final class ProgressStore {
     }
 
     private(set) var stats: [String: StructureStat] = [:]   // keyed by baseName
+    /// Review schedule, keyed by baseName. A structure has one once it's been answered in a
+    /// quiz or studied in Learn.
+    private(set) var cards: [String: CardState] = [:]
+    /// Learn deck progress, keyed by `StudyRegion.rawValue`.
+    private(set) var decks: [String: DeckProgress] = [:]
     /// Longest run of correct answers within one quiz session.
     private(set) var bestStreak: Int = 0
     private(set) var totalAnswered: Int = 0
@@ -28,16 +34,22 @@ final class ProgressStore {
     private(set) var reviewQueue: [String] = []
 
     private let defaults: UserDefaults
+    /// The key predates spaced repetition; `Persisted.version` tells the formats apart.
     private let defaultsKey = "cortiquiz.progress.v1"
+    /// 2: anatomical names (`AnatomyNames`), review schedule and Learn decks.
+    private static let version = 2
 
-    init(defaults: UserDefaults = .standard) {
+    /// `now` is when older saved progress gets its first review dates (tests fix it).
+    init(defaults: UserDefaults = .standard, now: Date = .now) {
         self.defaults = defaults
-        load()
+        load(now: now)
     }
+
+    // MARK: Recording
 
     /// Record one answered quiz question. `streak` is the session's current streak
     /// after this answer.
-    func record(baseName: String, correct: Bool, streak: Int) {
+    func record(baseName: String, correct: Bool, streak: Int, now: Date = .now) {
         var stat = stats[baseName] ?? StructureStat()
         stat.seen += 1
         if correct {
@@ -48,63 +60,137 @@ final class ProgressStore {
             stat.wrong += 1
         }
         stats[baseName] = stat
+        cards[baseName] = ReviewScheduler.answered(cards[baseName], correct: correct, now: now)
         totalAnswered += 1
         bestStreak = max(bestStreak, streak)
         save()
     }
 
-    /// Learn mode: queue a structure to come up first in the next quiz.
-    func flagForReview(_ baseName: String) {
-        guard !reviewQueue.contains(baseName) else { return }
-        reviewQueue.append(baseName)
+    /// Learn mode's "Study again": queue a structure to come up first in the next quiz, and
+    /// make it due now.
+    func flagForReview(_ baseName: String, now: Date = .now) {
+        if !reviewQueue.contains(baseName) { reviewQueue.append(baseName) }
+        cards[baseName] = ReviewScheduler.studyAgain(cards[baseName], now: now)
         save()
     }
 
+    /// Learn mode's "Got it": an unseen structure is due tomorrow, a due one waits until
+    /// tomorrow. Accuracy is untouched (it's quiz answers only).
+    func markLearned(_ baseName: String, now: Date = .now) {
+        let card = ReviewScheduler.gotIt(cards[baseName], now: now)
+        guard card != cards[baseName] else { return }
+        cards[baseName] = card
+        save()
+    }
+
+    // MARK: Schedule
+
+    /// Whether `baseName` has a review date that has passed.
+    func isDue(_ baseName: String, now: Date = .now) -> Bool {
+        ReviewScheduler.isDue(cards[baseName], now: now)
+    }
+
+    /// Never answered in a quiz nor studied in Learn.
+    func isUnseen(_ baseName: String) -> Bool {
+        cards[baseName] == nil && (stats[baseName]?.seen ?? 0) == 0
+    }
+
+    /// Every due baseName, most overdue first.
+    func dueBaseNames(now: Date = .now) -> [String] {
+        cards
+            .filter { $0.value.due <= now }
+            .sorted { $0.value.due != $1.value.due ? $0.value.due < $1.value.due : $0.key < $1.key }
+            .map { $0.key }
+    }
+
+    /// How many structures are due.
+    func dueCount(now: Date = .now) -> Int {
+        cards.values.count(where: { $0.due <= now })
+    }
+
+    /// Anything recorded: quiz answers, Learn ratings or flags.
+    var hasProgress: Bool { totalAnswered > 0 || !cards.isEmpty || !reviewQueue.isEmpty }
+
     var accuracy: Double { totalAnswered == 0 ? 0 : Double(totalCorrect) / Double(totalAnswered) }
 
-    /// How well a structure is known, from its quiz record.
+    // MARK: Mastery
+
+    /// How well a structure is known, from its review schedule.
     enum Mastery: Int, Comparable {
-        /// Never asked in a quiz.
+        /// Never answered in a quiz nor studied in Learn.
         case unseen
-        /// Asked, but not yet answered reliably.
+        /// Started, but not yet known for long (or neglected since).
         case learning
-        /// Answered correctly at least twice, at 80% or better, and not waiting for review.
+        /// Reviewed at an interval of a week or more, not long overdue, and not waiting
+        /// for review.
         case mastered
 
         static func < (a: Self, b: Self) -> Bool { a.rawValue < b.rawValue }
     }
 
-    func mastery(of baseName: String) -> Mastery {
-        guard let stat = stats[baseName], stat.seen > 0 else { return .unseen }
-        if stat.correct >= 2, stat.accuracy >= 0.8, !reviewQueue.contains(baseName) { return .mastered }
+    func mastery(of baseName: String, now: Date = .now) -> Mastery {
+        if isUnseen(baseName) { return .unseen }
+        if ReviewScheduler.isMastered(cards[baseName], now: now), !reviewQueue.contains(baseName) {
+            return .mastered
+        }
         return .learning
     }
 
     /// Every structure that isn't `.unseen`, keyed by baseName.
-    var masteryByName: [String: Mastery] {
-        Dictionary(uniqueKeysWithValues: stats.keys.map { ($0, mastery(of: $0)) }.filter { $0.1 != .unseen })
+    var masteryByName: [String: Mastery] { masteries(now: .now) }
+
+    /// `masteryByName` at `now`.
+    func masteries(now: Date) -> [String: Mastery] {
+        let names = Set(cards.keys).union(stats.keys)
+        var result: [String: Mastery] = [:]
+        for name in names {
+            let level = self.mastery(of: name, now: now)
+            if level != .unseen { result[name] = level }
+        }
+        return result
     }
 
-    var masteredCount: Int { stats.keys.count(where: { mastery(of: $0) == .mastered }) }
+    var masteredCount: Int { countMastered(now: .now) }
 
-    /// Forget everything: stats, streak, and the review queue.
-    func reset() {
-        stats = [:]
-        bestStreak = 0
-        totalAnswered = 0
-        totalCorrect = 0
-        reviewQueue = []
-        defaults.removeObject(forKey: defaultsKey)
+    /// `masteredCount` at `now`.
+    func countMastered(now: Date) -> Int {
+        cards.keys.count(where: { self.mastery(of: $0, now: now) == .mastered })
     }
 
     /// Structures you miss most often (seen a few times, with at least one miss),
-    /// worst accuracy first. Used to nudge study focus.
+    /// worst accuracy first.
     func weakestStructures(limit: Int = 3) -> [String] {
         stats
             .filter { $0.value.seen >= 2 && $0.value.wrong > 0 }
             .sorted { $0.value.accuracy < $1.value.accuracy }
             .prefix(limit)
             .map { $0.key }
+    }
+
+    // MARK: Learn decks
+
+    /// The saved pass through `region`'s Learn deck, if any.
+    func deck(for region: StudyRegion) -> DeckProgress? {
+        decks[region.rawValue]
+    }
+
+    /// Save (or with nil, forget) where `region`'s Learn deck stands.
+    func saveDeck(_ deck: DeckProgress?, for region: StudyRegion) {
+        guard decks[region.rawValue] != deck else { return }
+        decks[region.rawValue] = deck
+        save()
+    }
+
+    /// Forget everything: stats, schedule, streak, the review queue and Learn decks.
+    func reset() {
+        stats = [:]
+        cards = [:]
+        decks = [:]
+        bestStreak = 0
+        totalAnswered = 0
+        totalCorrect = 0
+        reviewQueue = []
+        defaults.removeObject(forKey: defaultsKey)
     }
 
     // MARK: Persistence
@@ -116,6 +202,10 @@ final class ProgressStore {
         var totalCorrect: Int
         /// Optional so blobs saved before Learn-mode review existed still decode.
         var reviewQueue: [String]?
+        /// The rest arrived with version 2; absent in older blobs.
+        var version: Int?
+        var cards: [String: CardState]?
+        var decks: [String: DeckProgress]?
     }
 
     private func save() {
@@ -124,14 +214,17 @@ final class ProgressStore {
             bestStreak: bestStreak,
             totalAnswered: totalAnswered,
             totalCorrect: totalCorrect,
-            reviewQueue: reviewQueue
+            reviewQueue: reviewQueue,
+            version: Self.version,
+            cards: cards,
+            decks: decks
         )
         if let data = try? JSONEncoder().encode(snapshot) {
             defaults.set(data, forKey: defaultsKey)
         }
     }
 
-    private func load() {
+    private func load(now: Date) {
         guard let data = defaults.data(forKey: defaultsKey),
               let snapshot = try? JSONDecoder().decode(Persisted.self, from: data)
         else { return }
@@ -140,5 +233,46 @@ final class ProgressStore {
         totalAnswered = snapshot.totalAnswered
         totalCorrect = snapshot.totalCorrect
         reviewQueue = snapshot.reviewQueue ?? []
+        cards = snapshot.cards ?? [:]
+        decks = snapshot.decks ?? [:]
+        if (snapshot.version ?? 1) < Self.version {
+            migrateFromVersion1(now: now)
+            save()
+        }
+    }
+
+    /// Progress saved under the atlas's names, before review schedules: rename (merging the
+    /// stats of names that became one), then give every structure studied a schedule from
+    /// its record, due now. What the old rules called mastered starts at a week's interval,
+    /// so it stays mastered if reviewed within the week; the rest starts at a day.
+    private func migrateFromVersion1(now: Date) {
+        let rename = AnatomyNames.legacyBaseNames
+        var merged: [String: StructureStat] = [:]
+        for (name, stat) in stats {
+            let newName = rename[name] ?? name
+            var total = merged[newName] ?? StructureStat()
+            total.seen += stat.seen
+            total.correct += stat.correct
+            total.wrong += stat.wrong
+            merged[newName] = total
+        }
+        stats = merged
+
+        var queue: [String] = []
+        for name in reviewQueue.map({ rename[$0] ?? $0 }) where !queue.contains(name) {
+            queue.append(name)
+        }
+        reviewQueue = queue
+
+        for (name, stat) in stats where cards[name] == nil && stat.seen > 0 {
+            let wasMastered = stat.correct >= 2 && stat.accuracy >= 0.8 && !reviewQueue.contains(name)
+            cards[name] = CardState(
+                interval: wasMastered ? ReviewScheduler.masteredInterval : ReviewScheduler.firstInterval,
+                due: now
+            )
+        }
+        for name in reviewQueue where cards[name] == nil {
+            cards[name] = CardState(due: now)
+        }
     }
 }

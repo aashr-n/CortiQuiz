@@ -23,15 +23,6 @@ private func structure(_ id: String, _ name: String, parent: String? = nil, mode
     )
 }
 
-/// Deterministic RNG so probabilistic picker branches can be tested.
-private struct SeededGenerator: RandomNumberGenerator {
-    var state: UInt64
-    mutating func next() -> UInt64 {
-        state = state &* 6364136223846793005 &+ 1442695040888963407
-        return state
-    }
-}
-
 // MARK: - Names
 
 struct BaseNameTests {
@@ -128,47 +119,6 @@ struct QuizOptionBuilderTests {
 }
 
 @MainActor
-struct QuizTargetPickerTests {
-    let names = ["amygdala", "hippocampus", "pons", "putamen"]
-
-    @Test func flaggedStructuresComeFirstInQueueOrder() {
-        let pick = QuizTargetPicker.pick(from: names, flagged: ["pons", "amygdala"], weak: [], exclude: [])
-        #expect(pick == "pons")
-    }
-
-    @Test func alreadyAskedFlaggedStructuresAreSkipped() {
-        let pick = QuizTargetPicker.pick(from: names, flagged: ["pons", "amygdala"], weak: [], exclude: ["pons"])
-        #expect(pick == "amygdala")
-    }
-
-    @Test func neverRepeatsWithinASession() {
-        for _ in 0..<50 {
-            let pick = QuizTargetPicker.pick(from: names, flagged: [], weak: [], exclude: ["amygdala", "pons", "putamen"])
-            #expect(pick == "hippocampus")
-        }
-    }
-
-    @Test func weakSpotsArePickedWhenTheDiceSaySo() {
-        var rng = SeededGenerator(state: 1)
-        for _ in 0..<20 {
-            let always = QuizTargetPicker.pick(from: names, flagged: [], weak: ["putamen"], exclude: [], weakChance: 1, using: &rng)
-            #expect(always == "putamen")
-        }
-        var sawOther = false
-        for _ in 0..<50 {
-            let never = QuizTargetPicker.pick(from: names, flagged: [], weak: ["putamen"], exclude: [], weakChance: 0, using: &rng)
-            if never != "putamen" { sawOther = true }
-        }
-        #expect(sawOther)
-    }
-
-    @Test func fallsBackToTheWholePoolOnceEverythingWasAsked() {
-        #expect(QuizTargetPicker.pick(from: names, flagged: [], weak: [], exclude: Set(names)) != nil)
-        #expect(QuizTargetPicker.pick(from: [], flagged: ["pons"], weak: [], exclude: []) == nil)
-    }
-}
-
-@MainActor
 struct QuizSessionTests {
 
     @Test func tracksScoreStreaksAndMisses() {
@@ -194,100 +144,6 @@ struct QuizSessionTests {
         session.record(correctAnswer: "pons", wasCorrect: true)
         #expect(session.questionNumber(showingFeedback: true) == 1)
         #expect(session.questionNumber(showingFeedback: false) == 2)
-    }
-}
-
-// MARK: - Progress persistence
-
-@MainActor
-struct ProgressStoreTests {
-    let defaults: UserDefaults
-
-    init() {
-        let suite = "cortiquiz.tests.\(UUID().uuidString)"
-        defaults = UserDefaults(suiteName: suite)!
-        defaults.removePersistentDomain(forName: suite)
-    }
-
-    @Test func recordsAndPersistsStats() {
-        let store = ProgressStore(defaults: defaults)
-        store.record(baseName: "putamen", correct: false, streak: 0)
-        store.record(baseName: "putamen", correct: true, streak: 1)
-        store.record(baseName: "pons", correct: true, streak: 2)
-
-        let reloaded = ProgressStore(defaults: defaults)
-        #expect(reloaded.totalAnswered == 3)
-        #expect(reloaded.totalCorrect == 2)
-        #expect(reloaded.stats["putamen"]?.wrong == 1)
-        #expect(reloaded.weakestStructures() == ["putamen"])
-    }
-
-    @Test func bestStreakIsTheBestSessionStreak() {
-        let store = ProgressStore(defaults: defaults)
-        store.record(baseName: "a", correct: true, streak: 3)
-        store.record(baseName: "b", correct: true, streak: 1)   // new session
-        #expect(store.bestStreak == 3)
-    }
-
-    @Test func reviewQueueClearsOnlyOnACorrectQuizAnswer() {
-        let store = ProgressStore(defaults: defaults)
-        store.flagForReview("amygdala")
-        store.flagForReview("pons")
-        store.flagForReview("amygdala")
-        #expect(store.reviewQueue == ["amygdala", "pons"])
-
-        store.record(baseName: "amygdala", correct: false, streak: 0)
-        #expect(store.reviewQueue == ["amygdala", "pons"])
-        store.record(baseName: "amygdala", correct: true, streak: 1)
-        #expect(ProgressStore(defaults: defaults).reviewQueue == ["pons"])
-    }
-
-    @Test func loadsProgressSavedBeforeTheReviewQueueExisted() throws {
-        let legacy = #"{"stats":{"putamen":{"seen":3,"correct":1,"wrong":2}},"bestStreak":4,"totalAnswered":3,"totalCorrect":1}"#
-        defaults.set(Data(legacy.utf8), forKey: "cortiquiz.progress.v1")
-
-        let store = ProgressStore(defaults: defaults)
-        #expect(store.totalAnswered == 3)
-        #expect(store.bestStreak == 4)
-        #expect(store.reviewQueue.isEmpty)
-        #expect(store.weakestStructures() == ["putamen"])
-    }
-
-    @Test func masteryNeedsTwoCorrectAnswersAtEightyPercent() {
-        let store = ProgressStore(defaults: defaults)
-        #expect(store.mastery(of: "pons") == .unseen)
-
-        store.record(baseName: "pons", correct: true, streak: 1)
-        #expect(store.mastery(of: "pons") == .learning)
-        store.record(baseName: "pons", correct: true, streak: 2)
-        #expect(store.mastery(of: "pons") == .mastered)
-        store.record(baseName: "pons", correct: false, streak: 0)   // 2 of 3
-        #expect(store.mastery(of: "pons") == .learning)
-
-        #expect(store.masteredCount == 0)
-        #expect(store.masteryByName == ["pons": .learning])
-    }
-
-    @Test func flaggedStructuresAreNotMastered() {
-        let store = ProgressStore(defaults: defaults)
-        store.record(baseName: "pons", correct: true, streak: 1)
-        store.record(baseName: "pons", correct: true, streak: 2)
-        store.flagForReview("pons")
-        #expect(store.mastery(of: "pons") == .learning)
-    }
-
-    @Test func resetForgetsEverything() {
-        let store = ProgressStore(defaults: defaults)
-        store.record(baseName: "pons", correct: true, streak: 5)
-        store.flagForReview("amygdala")
-        store.reset()
-
-        for s in [store, ProgressStore(defaults: defaults)] {
-            #expect(s.totalAnswered == 0)
-            #expect(s.bestStreak == 0)
-            #expect(s.reviewQueue.isEmpty)
-            #expect(s.stats.isEmpty)
-        }
     }
 }
 

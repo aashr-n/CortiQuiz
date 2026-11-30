@@ -21,6 +21,10 @@ final class MRIQuizViewModel {
     var sliceCoord: Float = 0
     var miniBrainScene = SCNScene()
     var activeAxis: MRIAxis = .axial
+    /// What the session asks about; the view persists it (`StudyScope.storageKey`).
+    private(set) var scope: StudyScope = .region(.all)
+    /// A region needs this many structures with visible slices to be picked.
+    static let minimumScopeCount = 4
 
     /// Index-aligned with `sliceRenderer.nodes`.
     private var structures: [BrainStructure] = []
@@ -28,7 +32,10 @@ final class MRIQuizViewModel {
     private var candidatesByAxis: [MRIAxis: [TargetCandidate]] = [:]
     /// Every visible (axis, slice set) for a name, across both hemispheres.
     private var candidatesByBaseName: [String: [(axis: MRIAxis, candidate: TargetCandidate)]] = [:]
-    private var quizBaseNames: [String] = []
+    /// Names with a visible slice, by region.
+    private var names = ScopedNames()
+    /// The names this session draws from.
+    private var sessionNames: [String] = []
     /// Each structure's atlas color, darkened, for non-target regions.
     private var dimmedColors: [UIColor] = []
     private var miniNodes: [String: SCNNode] = [:]
@@ -45,8 +52,9 @@ final class MRIQuizViewModel {
 
     /// Builds the scenes and finds quiz-worthy slices off the main actor. Runs from
     /// SwiftUI's `.task`, so leaving the screen mid-load cancels it.
-    func load() async {
+    func load(scope: StudyScope) async {
         guard !hasLoaded else { return }
+        self.scope = scope
         let assets = await Background.run {
             let loaded = BrainSceneLoader.load { _, _ in }
             let mini = MiniBrainBuilder.build(structures: loaded.structures, bounds: loaded.bounds)
@@ -75,8 +83,8 @@ final class MRIQuizViewModel {
             }
         }
         candidatesByBaseName = byName
-        quizBaseNames = byName.keys.sorted()
-        guard !quizBaseNames.isEmpty else {
+        names = ScopedNames(structures.filter { byName[$0.baseName] != nil })
+        guard !byName.isEmpty else {
             loadFailed = true
             isLoading = false
             return
@@ -91,8 +99,24 @@ final class MRIQuizViewModel {
         startNewSession()
     }
 
+    /// Items with a visible slice in each scope, for the scope menu.
+    var scopeCounts: [StudyScope: Int] { names.counts(store: ProgressStore.shared) }
+
+    /// Switch scope and start over (not while a slice renders).
+    func changeScope(_ newScope: StudyScope) {
+        guard newScope != scope, !isPreparing else { return }
+        scope = newScope
+        startNewSession()
+    }
+
+    /// A new session in `scope` (all regions if it has too few structures with visible
+    /// slices, or nothing due), as long as the scope allows without repeats, up to 10
+    /// questions.
     func startNewSession() {
-        session = QuizSession()
+        let drawn = names.sessionPool(for: scope, minimum: Self.minimumScopeCount, store: ProgressStore.shared)
+        scope = drawn.scope
+        sessionNames = drawn.names
+        session = QuizSession(length: min(10, max(sessionNames.count, 1)))
         sessionComplete = false
         nextQuestion()
     }
@@ -148,16 +172,10 @@ final class MRIQuizViewModel {
         }
     }
 
-    /// Choose a target by name (flagged / weak / unasked first), then a random hemisphere,
-    /// axis, and slice where it's visible.
+    /// Choose a target by name (flagged / due / unseen first, within the scope), then a
+    /// random hemisphere, axis, and slice where it's visible.
     private func pickQuestion() -> (axis: MRIAxis, index: Int, slice: SliceCandidate)? {
-        let store = ProgressStore.shared
-        guard let base = QuizTargetPicker.pick(
-                  from: quizBaseNames,
-                  flagged: store.reviewQueue,
-                  weak: store.weakestStructures(limit: 8),
-                  exclude: session.asked
-              ),
+        guard let base = QuizTargetPicker.pick(from: sessionNames, exclude: session.asked),
               let choice = candidatesByBaseName[base]?.randomElement(),
               let slice = choice.candidate.slices.randomElement(),
               let index = indexByID[choice.candidate.structureID]
@@ -211,6 +229,8 @@ final class MRIQuizViewModel {
 
 struct MRIQuizView: View {
     @State private var vm = MRIQuizViewModel()
+    /// Shared with Learn and the 3D quiz.
+    @AppStorage(StudyScope.storageKey) private var storedScope: StudyScope = .region(.all)
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -241,14 +261,24 @@ struct MRIQuizView: View {
                 }
             }
         }
-        .navigationSubtitle(vm.isLoading ? "" : "Question \(vm.session.questionNumber(showingFeedback: vm.showingFeedback)) of \(vm.session.length)")
+        .navigationSubtitle(vm.isLoading ? "" : QuizSubtitle.text(scope: vm.scope, session: vm.session, showingFeedback: vm.showingFeedback))
         .toolbar {
             if !vm.isLoading && !vm.loadFailed {
+                ToolbarItem(placement: .topBarTrailing) {
+                    ScopeMenu(
+                        scope: Binding(get: { vm.scope }, set: { vm.changeScope($0) }),
+                        counts: vm.scopeCounts,
+                        includesDue: true,
+                        minimumCount: MRIQuizViewModel.minimumScopeCount
+                    )
+                    .disabled(vm.isPreparing)
+                }
                 ToolbarItem(placement: .topBarTrailing) {
                     ScoreLabel(score: vm.session.score, total: vm.session.answered)
                 }
             }
         }
+        .onChange(of: vm.scope) { _, scope in storedScope = scope }
         .sessionSummary(isPresented: $vm.sessionComplete) { done in
             QuizResultsView(
                 score: vm.session.score,
@@ -259,7 +289,11 @@ struct MRIQuizView: View {
                 onDone: done
             )
         }
-        .task { await vm.load() }
+        .task {
+            await vm.load(scope: storedScope)
+            // Loading falls back to every region when the saved scope has too little to ask.
+            if storedScope != vm.scope { storedScope = vm.scope }
+        }
     }
 
     /// The slice with its target pulsing, where it sits on the mini brain, and its location.

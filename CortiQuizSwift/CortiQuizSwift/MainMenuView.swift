@@ -92,6 +92,8 @@ private struct MenuScreen: View {
 
     @State private var appeared = false
     private let store = ProgressStore.shared
+    /// The study scope Learn and the quizzes share; "Review" sets it to the due cards.
+    @AppStorage(StudyScope.storageKey) private var studyScope: StudyScope = .region(.all)
 
     var body: some View {
         GeometryReader { geo in
@@ -135,18 +137,24 @@ private struct MenuScreen: View {
     }
 
     private var panel: some View {
-        VStack(spacing: 20) {
-            Group {
-                if store.totalAnswered > 0 {
-                    ProgressStrip(store: store)
+        let dueCount = store.dueCount()
+        return VStack(spacing: 20) {
+            VStack(spacing: 16) {
+                if store.hasProgress {
+                    ProgressStrip(store: store, dueCount: dueCount)
                 } else {
                     WelcomeNote()
+                }
+                if dueCount > 0 {
+                    ReviewButton(count: dueCount) {
+                        studyScope = .due
+                        open(.quiz)
+                    }
                 }
             }
             .entrance(appeared, order: 1)
 
-            ModeGrid(startHere: store.totalAnswered == 0, reviewCount: store.reviewQueue.count,
-                     appeared: appeared, open: open)
+            ModeGrid(startHere: !store.hasProgress, appeared: appeared, open: open)
         }
     }
 }
@@ -196,9 +204,11 @@ private struct AboutButton: View {
 // MARK: - Progress
 
 /// Lifetime numbers in a row, or two by two when they don't fit (large text). Learning and
-/// Mastered carry the brain's two highlight colors, so the numbers double as its legend.
+/// Mastered carry the brain's two highlight colors, so the numbers double as its legend; Due
+/// counts the structures whose review date has come.
 private struct ProgressStrip: View {
     let store: ProgressStore
+    let dueCount: Int
 
     var body: some View {
         let mastered = store.masteredCount
@@ -206,7 +216,7 @@ private struct ProgressStrip: View {
         let learning = StatColumn(value: "\(store.masteryByName.count - mastered)", label: "Learning",
                                   dot: Color(SceneColors.heroLearning))
         let mastery = StatColumn(value: "\(mastered)", label: "Mastered", dot: Color(SceneColors.heroMastered))
-        let streak = StatColumn(value: "\(store.bestStreak)", label: "Best Streak")
+        let due = StatColumn(value: "\(dueCount)", label: "Due")
         ViewThatFits(in: .horizontal) {
             HStack(spacing: 0) {
                 accuracy
@@ -215,11 +225,11 @@ private struct ProgressStrip: View {
                 divider
                 mastery
                 divider
-                streak
+                due
             }
             Grid(verticalSpacing: 14) {
                 GridRow { accuracy; learning }
-                GridRow { mastery; streak }
+                GridRow { mastery; due }
             }
         }
     }
@@ -259,6 +269,30 @@ private struct StatColumn: View {
     }
 }
 
+/// Shown while structures are due: opens the 3D quiz on just those (scope "Due now").
+private struct ReviewButton: View {
+    let count: Int
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 10) {
+                Image(systemName: StudyScope.due.symbol)
+                Text("Review \(count) due")
+                Spacer(minLength: 8)
+                Image(systemName: "arrow.right")
+            }
+            .font(Theme.headingFont)
+            .foregroundStyle(Theme.onAccent)
+            .frame(maxWidth: .infinity)
+        }
+        .buttonStyle(.glassProminent)
+        .controlSize(.large)
+        .accessibilityLabel("Review \(count) due")
+        .accessibilityHint("Opens the 3D quiz on the structures due for review")
+    }
+}
+
 /// First launch: what the app is for, in place of the numbers.
 private struct WelcomeNote: View {
     var body: some View {
@@ -277,7 +311,6 @@ private struct WelcomeNote: View {
 /// tools, with 3D on the left and MRI on the right.
 private struct ModeGrid: View {
     let startHere: Bool
-    let reviewCount: Int
     let appeared: Bool
     let open: (AppMode) -> Void
 
@@ -288,7 +321,6 @@ private struct ModeGrid: View {
         // At accessibility text sizes the pairs stack, one tile per row.
         let pair = typeSize.isAccessibilitySize
             ? AnyLayout(VStackLayout(spacing: gap)) : AnyLayout(HStackLayout(spacing: gap))
-        let review = reviewCount > 0 ? "\(reviewCount) to review" : nil
 
         GlassEffectContainer(spacing: gap) {
             VStack(spacing: gap) {
@@ -297,8 +329,8 @@ private struct ModeGrid: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .entrance(appeared, order: 2)
                 pair {
-                    ModeTile(mode: .quiz, note: review, open: open)
-                    ModeTile(mode: .mriQuiz, note: review, open: open)
+                    ModeTile(mode: .quiz, open: open)
+                    ModeTile(mode: .mriQuiz, open: open)
                 }
                 .fixedSize(horizontal: false, vertical: true)
                 .entrance(appeared, order: 3)
@@ -317,7 +349,7 @@ private struct ModeTile: View {
     let mode: AppMode
     /// Full width, with the words beside the icon instead of under it.
     var banner = false
-    /// In the top corner: "Start here", or how many flagged structures the quiz asks first.
+    /// In the top corner: "Start here" on the Learn tile at first launch.
     var note: String?
     /// The tile to start with: drawn with a heavier outline.
     var highlighted = false

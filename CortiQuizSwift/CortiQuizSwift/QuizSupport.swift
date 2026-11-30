@@ -29,17 +29,19 @@ enum QuizOptionBuilder {
 // MARK: - Target Picker
 
 /// Chooses the next quiz target by anatomical name (`baseName`), so a left/right pair is
-/// no more likely than a midline structure. In order of preference:
+/// no more likely than a midline structure. Never repeats a name within a session (until
+/// every name was asked). In order of preference (`StudyOrder`):
 /// 1. structures flagged "Study again" in Learn mode (oldest first),
-/// 2. now and then, one of your weakest structures,
-/// 3. any structure not yet asked this session.
+/// 2. structures due for review (most overdue first),
+/// 3. structures never studied, at random,
+/// 4. any other, at random.
 enum QuizTargetPicker {
     static func pick<R: RandomNumberGenerator>(
         from baseNames: [String],
         flagged: [String],
-        weak: [String],
+        due: [String],
+        unseen: Set<String>,
         exclude asked: Set<String>,
-        weakChance: Double = 0.3,
         using rng: inout R
     ) -> String? {
         var available = baseNames.filter { !asked.contains($0) }
@@ -47,17 +49,81 @@ enum QuizTargetPicker {
         let availableSet = Set(available)
 
         if let next = flagged.first(where: availableSet.contains) { return next }
-
-        let weakAvailable = weak.filter(availableSet.contains)
-        if !weakAvailable.isEmpty, Double.random(in: 0..<1, using: &rng) < weakChance {
-            return weakAvailable.randomElement(using: &rng)
-        }
+        if let next = due.first(where: availableSet.contains) { return next }
+        if let next = available.filter(unseen.contains).randomElement(using: &rng) { return next }
         return available.randomElement(using: &rng)
     }
 
-    static func pick(from baseNames: [String], flagged: [String], weak: [String], exclude asked: Set<String>) -> String? {
+    static func pick(
+        from baseNames: [String],
+        flagged: [String],
+        due: [String],
+        unseen: Set<String>,
+        exclude asked: Set<String>
+    ) -> String? {
         var rng = SystemRandomNumberGenerator()
-        return pick(from: baseNames, flagged: flagged, weak: weak, exclude: asked, using: &rng)
+        return pick(from: baseNames, flagged: flagged, due: due, unseen: unseen, exclude: asked, using: &rng)
+    }
+
+    /// Picks from `baseNames` with `store`'s flags and schedule at `now`.
+    static func pick(from baseNames: [String], store: ProgressStore, exclude asked: Set<String>, now: Date = .now) -> String? {
+        pick(
+            from: baseNames,
+            flagged: store.reviewQueue,
+            due: store.dueBaseNames(now: now),
+            unseen: Set(baseNames.filter { store.isUnseen($0) }),
+            exclude: asked
+        )
+    }
+
+    /// Picks from `baseNames` with the shared store's flags and schedule.
+    static func pick(from baseNames: [String], exclude asked: Set<String>) -> String? {
+        pick(from: baseNames, store: ProgressStore.shared, exclude: asked, now: .now)
+    }
+}
+
+// MARK: - Scoped Names
+
+/// The names (`baseName`s) a quiz can ask, by region, for its scope menu and session pools.
+struct ScopedNames {
+    private var byRegion: [StudyRegion: [String]] = [:]
+
+    /// `structures`: everything the mode can ask about (the MRI quiz passes only structures
+    /// with a visible slice).
+    init(_ structures: [BrainStructure] = []) {
+        var sets: [StudyRegion: Set<String>] = [:]
+        for s in structures {
+            sets[.all, default: []].insert(s.baseName)
+            if let region = StudyRegion.region(of: s) { sets[region, default: []].insert(s.baseName) }
+        }
+        byRegion = sets.mapValues { $0.sorted() }
+    }
+
+    func names(in region: StudyRegion) -> [String] { byRegion[region] ?? [] }
+
+    /// The names in `scope`; for `.due`, those due at `now` (possibly none).
+    func names(in scope: StudyScope, store: ProgressStore, now: Date = .now) -> [String] {
+        switch scope {
+        case .region(let region): return names(in: region)
+        case .due: return names(in: .all).filter { store.isDue($0, now: now) }
+        }
+    }
+
+    /// How many names each scope holds, for `ScopeMenu`.
+    func counts(store: ProgressStore, now: Date = .now) -> [StudyScope: Int] {
+        var result: [StudyScope: Int] = [:]
+        for region in StudyRegion.allCases { result[.region(region)] = names(in: region).count }
+        result[.due] = names(in: .due, store: store, now: now).count
+        return result
+    }
+
+    /// What a session in `scope` draws from. A region with fewer than `minimum` names, or a
+    /// due scope with nothing due, falls back to all regions; the scope returned says which.
+    func sessionPool(for scope: StudyScope, minimum: Int = 1, store: ProgressStore, now: Date = .now) -> (scope: StudyScope, names: [String]) {
+        let scoped = self.names(in: scope, store: store, now: now)
+        let needed = scope == .due ? 1 : minimum
+        if scoped.count >= needed { return (scope, scoped) }
+        return (.region(.all), self.names(in: .all))
     }
 }
 
@@ -103,6 +169,17 @@ struct QuizSession {
             streak = 0
             if !missed.contains(correctAnswer) { missed.append(correctAnswer) }
         }
+    }
+}
+
+// MARK: - Subtitle
+
+enum QuizSubtitle {
+    /// "Question 3 of 10", led by the scope when it isn't every region
+    /// ("Cerebellum · Question 3 of 10").
+    static func text(scope: StudyScope, session: QuizSession, showingFeedback: Bool) -> String {
+        let question = "Question \(session.questionNumber(showingFeedback: showingFeedback)) of \(session.length)"
+        return scope == .region(.all) ? question : "\(scope.title) · \(question)"
     }
 }
 

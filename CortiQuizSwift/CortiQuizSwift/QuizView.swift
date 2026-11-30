@@ -17,12 +17,16 @@ final class QuizViewModel {
     var loadFailed = false
     var recenterTrigger = false
     private(set) var explodeFactor: Float = 0
+    /// What the session asks about; the view persists it (`StudyScope.storageKey`).
+    private(set) var scope: StudyScope = .region(.all)
 
     private var structures: [BrainStructure] = []
     private var structuresByID: [String: BrainStructure] = [:]
     /// Hemisphere pairs share a baseName; targets are picked by name, then by side.
     private var structuresByBaseName: [String: [BrainStructure]] = [:]
-    private var baseNames: [String] = []
+    private var names = ScopedNames()
+    /// The names this session draws from.
+    private var sessionNames: [String] = []
     private var structureNodes: [String: SCNNode] = [:]
     /// Every piece of the current target (same exact name, e.g. a cerebellar lobule's
     /// medial and lateral parts); they highlight as one structure.
@@ -32,8 +36,9 @@ final class QuizViewModel {
 
     /// Builds the scene off the main actor. Runs from SwiftUI's `.task`, so leaving the
     /// screen mid-load cancels it and a later visit starts over.
-    func load() async {
+    func load(scope: StudyScope) async {
         guard !hasLoaded else { return }
+        self.scope = scope
         let loaded = await Background.run {
             BrainSceneLoader.load { node, _ in
                 node.applyStyle(.ghost)
@@ -50,7 +55,7 @@ final class QuizViewModel {
         structures = loaded.structures
         structuresByID = Dictionary(uniqueKeysWithValues: loaded.structures.map { ($0.id, $0) })
         structuresByBaseName = Dictionary(grouping: loaded.structures, by: \.baseName)
-        baseNames = structuresByBaseName.keys.sorted()
+        names = ScopedNames(loaded.structures)
         scene = loaded.scene
         structureNodes = loaded.nodes
         explodeLayout = loaded.explodeLayout
@@ -58,8 +63,23 @@ final class QuizViewModel {
         isLoading = false
     }
 
+    /// Items in each scope, for the scope menu (the due count changes as you answer).
+    var scopeCounts: [StudyScope: Int] { names.counts(store: ProgressStore.shared) }
+
+    /// Switch scope and start over.
+    func changeScope(_ newScope: StudyScope) {
+        guard newScope != scope else { return }
+        scope = newScope
+        startNewSession()
+    }
+
+    /// A new session in `scope` (all regions if nothing in it is left to ask), as long as
+    /// the scope allows without repeats, up to 10 questions.
     func startNewSession() {
-        session = QuizSession()
+        let drawn = names.sessionPool(for: scope, store: ProgressStore.shared)
+        scope = drawn.scope
+        sessionNames = drawn.names
+        session = QuizSession(length: min(10, max(sessionNames.count, 1)))
         sessionComplete = false
         nextQuestion()
     }
@@ -82,13 +102,7 @@ final class QuizViewModel {
     }
 
     private func pickTarget() -> BrainStructure? {
-        let store = ProgressStore.shared
-        guard let base = QuizTargetPicker.pick(
-            from: baseNames,
-            flagged: store.reviewQueue,
-            weak: store.weakestStructures(limit: 8),
-            exclude: session.asked
-        ) else { return nil }
+        guard let base = QuizTargetPicker.pick(from: sessionNames, exclude: session.asked) else { return nil }
         session.markAsked(base)
         // A random side, not a random piece, so a side split into several atlas pieces
         // isn't asked more often than its twin.
@@ -143,6 +157,8 @@ final class QuizViewModel {
 
 struct QuizView: View {
     @State private var vm = QuizViewModel()
+    /// Shared with Learn and the MRI quiz; the menu's "Review" sets it to `.due`.
+    @AppStorage(StudyScope.storageKey) private var storedScope: StudyScope = .region(.all)
 
     var body: some View {
         ZStack {
@@ -178,14 +194,22 @@ struct QuizView: View {
                 }
             }
         }
-        .navigationSubtitle(vm.isLoading ? "" : "Question \(vm.session.questionNumber(showingFeedback: vm.showingFeedback)) of \(vm.session.length)")
+        .navigationSubtitle(vm.isLoading ? "" : QuizSubtitle.text(scope: vm.scope, session: vm.session, showingFeedback: vm.showingFeedback))
         .toolbar {
             if !vm.isLoading && !vm.loadFailed {
+                ToolbarItem(placement: .topBarTrailing) {
+                    ScopeMenu(
+                        scope: Binding(get: { vm.scope }, set: { vm.changeScope($0) }),
+                        counts: vm.scopeCounts,
+                        includesDue: true
+                    )
+                }
                 ToolbarItem(placement: .topBarTrailing) {
                     ScoreLabel(score: vm.session.score, total: vm.session.answered)
                 }
             }
         }
+        .onChange(of: vm.scope) { _, scope in storedScope = scope }
         .sessionSummary(isPresented: $vm.sessionComplete) { done in
             QuizResultsView(
                 score: vm.session.score,
@@ -196,6 +220,10 @@ struct QuizView: View {
                 onDone: done
             )
         }
-        .task { await vm.load() }
+        .task {
+            await vm.load(scope: storedScope)
+            // Loading falls back to every region when the saved scope has nothing to ask.
+            if !vm.isLoading, storedScope != vm.scope { storedScope = vm.scope }
+        }
     }
 }
