@@ -1,0 +1,92 @@
+name: iOS CI
+
+on:
+  push:
+    branches: [main, 'claude/**']
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-test:
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select newest Xcode 26
+        run: |
+          XC=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)
+          echo "Using $XC"
+          sudo xcode-select -s "$XC/Contents/Developer"
+          xcodebuild -version
+
+      - name: Install xcbeautify
+        run: command -v xcbeautify >/dev/null || brew install xcbeautify
+
+      - name: Pick simulator
+        id: sim
+        run: |
+          UDID=$(xcrun simctl list devices available -j | python3 -c '
+          import json,sys
+          d=json.load(sys.stdin)["devices"]
+          c=[]
+          for rt,devs in d.items():
+              if "iOS" not in rt: continue
+              ver=[int(x) for x in rt.split("iOS-")[-1].split("-") if x.isdigit()]
+              for x in devs:
+                  if x["name"].startswith("iPhone") and x.get("isAvailable",True):
+                      c.append((ver,"Pro" not in x["name"] and "Max" not in x["name"],x["udid"],x["name"]))
+          c.sort()
+          print(c[-1][2])
+          ')
+          echo "UDID=$UDID" >> "$GITHUB_OUTPUT"
+          echo "Simulator $UDID"
+          xcrun simctl boot "$UDID" || true
+
+      - name: Build and run unit tests
+        run: |
+          set -o pipefail
+          xcodebuild -project CortiQuizSwift/CortiQuizSwift.xcodeproj \
+            -scheme CortiQuizSwift \
+            -destination "platform=iOS Simulator,id=${{ steps.sim.outputs.UDID }}" \
+            -only-testing:CortiQuizSwiftTests \
+            CODE_SIGNING_ALLOWED=NO test 2>&1 | tee xcodebuild.log | xcbeautify --renderer github-actions
+
+      - name: Build UI tests (compile only)
+        run: |
+          set -o pipefail
+          xcodebuild -project CortiQuizSwift/CortiQuizSwift.xcodeproj \
+            -scheme CortiQuizSwift \
+            -destination "platform=iOS Simulator,id=${{ steps.sim.outputs.UDID }}" \
+            CODE_SIGNING_ALLOWED=NO build-for-testing 2>&1 | tee xcodebuild-ui.log | xcbeautify --renderer github-actions
+
+      - name: Annotate compile errors
+        if: failure()
+        run: |
+          grep -hE 'error:' xcodebuild.log xcodebuild-ui.log 2>/dev/null | sed -E 's#^.*/CortiQuiz/##' | awk '!s[$0]++' | head -10 | while IFS= read -r l; do
+            echo "::error title=xcodebuild error::${l:0:300}"
+          done
+          true
+
+      - name: Annotate failed tests
+        if: failure()
+        run: |
+          grep -hE '✘|Expectation failed|recorded an issue| failed' xcodebuild.log 2>/dev/null | sed -E 's#/Users/runner/work/[^/]*/[^/]*/##' | awk '!s[$0]++' | head -10 | while IFS= read -r l; do
+            echo "::error title=test failure::${l:0:300}"
+          done
+          true
+
+      - name: Annotate more failures
+        if: failure()
+        run: |
+          grep -hE '✘|Expectation failed|recorded an issue| failed|error:' xcodebuild.log 2>/dev/null | sed -E 's#/Users/runner/work/[^/]*/[^/]*/##' | awk '!s[$0]++' | sed -n '11,20p' | while IFS= read -r l; do
+            echo "::warning title=more failures::${l:0:300}"
+          done
+          tail -n 15 xcodebuild.log 2>/dev/null | while IFS= read -r l; do
+            echo "::notice title=log tail::${l:0:300}"
+          done
+          true
