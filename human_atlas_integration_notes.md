@@ -4,7 +4,7 @@ Date: 2026-06-08
 
 ## Current Baseline
 
-CortiQuiz currently ships the SPL/PNL/NAC Brain Atlas 2017 as per-structure OBJ models plus `atlasStructure.json`. The runtime is built around SwiftUI + SceneKit, with `MDLAsset` loading OBJ meshes and `AtlasLoader` parsing the hierarchy.
+CortiQuiz currently ships the SPL/PNL/NAC Brain Atlas 2017 as per-structure binary `.cqmesh` meshes (built from the atlas VTK files by `tools/build_meshes.py`) plus `atlasStructure.json`. The runtime is built around SwiftUI + SceneKit, with `MeshLoader.swift` reading the meshes straight into `SCNGeometry` (no ModelIO) and `AtlasLoader` parsing the hierarchy.
 
 That means the easiest new atlas integrations are not necessarily the highest-resolution sources. The best candidates are sources that can be reduced to the same core contract:
 
@@ -326,7 +326,7 @@ Preferred final formats:
 2. `.usdz` if asset tooling and size are acceptable.
 3. `.obj` only as an intermediate or fallback format.
 
-Current app compatibility is OBJ-based, but text OBJ parsing is not ideal for larger atlases. A future `AtlasModelCache` should hide the backing file format so atlas packs can migrate from OBJ to `.scn` or `.usdz` without touching quiz/explore logic.
+The app now loads its own binary `.cqmesh` format (memory-mapped, 16- or 32-bit indices, precomputed smooth normals; see `tools/build_meshes.py` and `MeshLoader.swift`), so there is no runtime text parsing. `ModelCache` already hides the backing file format, so a new atlas pack can ship as `.cqmesh` (convert with the same script), `.scn` or `.usdz` without touching quiz/explore logic.
 
 ### Metadata Manifest
 

@@ -45,3 +45,10 @@ The brain atlas data includes a hierarchical JSON file that defines every struct
 
 Design
 The app should be simple and intuitive. Worthy of an apple design award.
+
+Accessibility
+Text uses New York (the system serif) and scales with Dynamic Type. Reduce Motion is respected. Find it is a visual task: its 3D view allows direct touch for VoiceOver users and offers a "Show answer" action, so a stray double-tap never counts as an answer.
+
+Quality
+Unit tests (Swift Testing) cover names, regions, the scheduler, progress migration, mesh loading and Find it; GitHub Actions runs them on every push.
+

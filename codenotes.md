@@ -1,6 +1,6 @@
 # CortiQuiz — Code Notes
 
-## Project State: ✅ Builds successfully (iOS Simulator, iPhone 17, iOS 26.5)
+## Project State: ✅ Builds and passes CI (GitHub Actions, macOS 26 runner; see "CI" below)
 
 ## Architecture
 - **SwiftUI + SceneKit** — pure Apple frameworks, no SPM deps
@@ -54,7 +54,7 @@
 - Explode view: factor 0 is the natural layout (vertices are world-space; node positions are offsets)
 - SceneKit `orthographicScale` is half the visible height: the slice camera shows 190 mm across 512 px (`MRISlicing.pixelsPerUnit`)
 - SceneKit's `look(at:)` can't turn a node's default −Z view to face +Z (a 180° turn) and leaves it looking away; `MRISlicing.orientCamera` sets the camera basis directly
-- iPhone is portrait-only; the app forces dark appearance (`UIUserInterfaceStyle = Dark`)
+- iPhone is portrait-only; appearance follows the system unless About's picker overrides it (see Academic Restyle + Light Mode)
 
 ## Bug Fixes Applied (2026-03-03)
 - **Model Loading Fix**: `SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor` made `AtlasLoader`, `ModelCache`, `AtlasEntry`, `BrainStructure`, and `Color.fromRGB` implicitly `@MainActor` — they couldn't be called from `Task.detached`. Fixed by adding explicit `nonisolated` to all data/utility types. `ModelCache` also marked `@unchecked Sendable` (uses internal `DispatchQueue` for thread safety).
@@ -206,3 +206,12 @@
 - **Learn decks**: one per region, saved after every card (`DeckProgress`: remaining order with the card on screen first, learned, studied again), so leaving resumes; the scope menu shows each deck's progress or "Deck complete"; a finished deck starts a fresh pass next time.
 - **Menu**: "Review N due" (glass prominent) under the stats while anything is due opens the 3D quiz in "Due now"; the stats row shows Due in place of Best Streak; the quiz tiles' "N to review" notes are gone (the review button covers them). "Start here" shows until anything is recorded (`ProgressStore.hasProgress`).
 - **Saved progress**: same UserDefaults key, `version: 2` plus optional `cards`/`decks`, so version 1 blobs decode. Loading a version 1 blob renames atlas codes through `AnatomyNames.legacyBaseNames` (merging stats of names that became one item, deduplicating the review queue) and seeds schedules, due now: old-rule mastered → 7-day interval, the rest → 1 day, flagged-only → 0.
+
+## Review Fixes (2026-11-30)
+- **Find it and VoiceOver**: the scene has `.accessibilityAddTraits(.allowsDirectInteraction)`. Without it a double-tap sends a synthetic tap at the view's center, which `handleTap` would score as a miss on every card. "Show answer" stays a custom action.
+- **Midbrain remainder**: the atlas piece "part of midbrain" is now "midbrain (tegmentum and peduncles)" (`AnatomyNames`), not "midbrain", so Find it and Name it don't treat it as the whole midbrain. `legacyBaseNames` is derived, so saved progress migrates to the new name.
+- **Results wording**: `QuizResultsView` takes `verb` ("named" by default, "found" in Find it).
+
+## CI
+- `.github/workflows/ios.yml` (macOS 26 runner, 75 min timeout) runs on pushes to `main` and `claude/**`, pull requests and manual dispatch: select the newest non-beta Xcode 26, boot the newest iPhone simulator, run `CortiQuizSwiftTests` (parallel *simulator* testing is off, so no cloned simulators; Swift Testing still runs tests concurrently in-process), then `build-for-testing` so the UI tests at least compile. Failed steps annotate the run with compile errors and failing tests. `tools/ci_status.sh <sha>` prints a commit's check runs.
+- Unit-test time varies a lot between runners (one run took 36 minutes, the re-run of the same commit 8.6), which is why the timeout is generous. The UI tests are not run in CI.
