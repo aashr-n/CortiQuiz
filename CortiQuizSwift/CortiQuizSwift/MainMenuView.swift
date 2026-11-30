@@ -153,7 +153,7 @@ private struct MenuScreen: View {
 
 // MARK: - Header
 
-/// "Corti*Quiz*" in Times over a tracked tagline. A logo, so like a navigation bar it stops
+/// "Corti*Quiz*" in New York over a tracked tagline. A logo, so like a navigation bar it stops
 /// growing at the largest standard text size.
 private struct Wordmark: View {
     var body: some View {

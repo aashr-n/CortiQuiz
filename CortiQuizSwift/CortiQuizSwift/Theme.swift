@@ -25,9 +25,8 @@ enum Theme {
     static let correct = Color(red: 0.30, green: 0.85, blue: 0.45)
     static let incorrect = Color(red: 0.90, green: 0.30, blue: 0.30)
 
-    // MARK: Typography — Times New Roman throughout, for a textbook feel. Built on text
-    // styles so it scales with Dynamic Type / accessibility text sizes.
-    static let fontName = "Times New Roman"
+    // MARK: Typography — New York (Apple's serif system design) throughout, for a textbook
+    // feel. Built on text styles so it scales with Dynamic Type / accessibility text sizes.
     static let displayFont: Font = font(.largeTitle).weight(.bold)
     static let titleFont: Font = font(.title2).weight(.bold)
     static let headingFont: Font = font(.headline)
@@ -37,28 +36,10 @@ enum Theme {
         font(style).weight(.bold)
     }
 
-    /// Times New Roman at `style`'s size. Times sets small next to SF at the same point
-    /// size, so it runs a little larger; `.headline` is bold, as the system's is heavy.
+    /// New York at `style`'s size; `.headline` is bold, as the system's is heavy.
     static func font(_ style: Font.TextStyle) -> Font {
-        let base = Font.custom(fontName, size: pointSize(style), relativeTo: style)
+        let base = Font.system(style, design: .serif)
         return style == .headline ? base.weight(.bold) : base
-    }
-
-    private static func pointSize(_ style: Font.TextStyle) -> CGFloat {
-        let size: CGFloat = switch style {
-        case .largeTitle: 34
-        case .title: 28
-        case .title2: 22
-        case .title3: 20
-        case .headline, .body: 17
-        case .callout: 16
-        case .subheadline: 15
-        case .footnote: 13
-        case .caption: 12
-        case .caption2: 11
-        default: 17
-        }
-        return (size * 1.12).rounded()
     }
 
     // MARK: Layout
@@ -71,30 +52,31 @@ enum Theme {
         static let cardRadius: CGFloat = 22
     }
 
-    /// Times New Roman in the UIKit-drawn text SwiftUI's font doesn't reach: navigation bar
+    /// New York in the UIKit-drawn text SwiftUI's font doesn't reach: navigation bar
     /// titles and subtitles, bar buttons, the search field, and segmented pickers. Applied once at launch.
     static func applyUIKitFonts() {
-        func times(_ style: UIFont.TextStyle, bold: Bool) -> UIFont {
-            let size = UIFont.preferredFont(forTextStyle: style).pointSize * 1.12
-            let name = bold ? "TimesNewRomanPS-BoldMT" : "TimesNewRomanPSMT"
-            return UIFont(name: name, size: size) ?? .preferredFont(forTextStyle: style)
+        func serif(_ style: UIFont.TextStyle, bold: Bool) -> UIFont {
+            var descriptor = UIFontDescriptor.preferredFontDescriptor(withTextStyle: style)
+            if let designed = descriptor.withDesign(.serif) { descriptor = designed }
+            if bold, let weighted = descriptor.withSymbolicTraits(.traitBold) { descriptor = weighted }
+            return UIFont(descriptor: descriptor, size: 0)
         }
         // Only `standardAppearance`: without a scroll-edge appearance of its own, the bar
         // keeps going transparent at the scroll edge.
         let appearance = UINavigationBarAppearance()
         appearance.configureWithDefaultBackground()
-        appearance.largeTitleTextAttributes = [.font: times(.largeTitle, bold: true)]
-        appearance.titleTextAttributes = [.font: times(.headline, bold: true)]
-        appearance.subtitleTextAttributes = [.font: times(.caption1, bold: false)]
-        appearance.largeSubtitleTextAttributes = [.font: times(.subheadline, bold: false)]
+        appearance.largeTitleTextAttributes = [.font: serif(.largeTitle, bold: true)]
+        appearance.titleTextAttributes = [.font: serif(.headline, bold: true)]
+        appearance.subtitleTextAttributes = [.font: serif(.caption1, bold: false)]
+        appearance.largeSubtitleTextAttributes = [.font: serif(.subheadline, bold: false)]
         UINavigationBar.appearance().standardAppearance = appearance
         for state: UIControl.State in [.normal, .highlighted, .disabled] {
-            UIBarButtonItem.appearance().setTitleTextAttributes([.font: times(.body, bold: false)], for: state)
+            UIBarButtonItem.appearance().setTitleTextAttributes([.font: serif(.body, bold: false)], for: state)
         }
-        UITextField.appearance(whenContainedInInstancesOf: [UISearchBar.self]).font = times(.body, bold: false)
+        UITextField.appearance(whenContainedInInstancesOf: [UISearchBar.self]).font = serif(.body, bold: false)
         let segmented = UISegmentedControl.appearance()
-        segmented.setTitleTextAttributes([.font: times(.subheadline, bold: false)], for: .normal)
-        segmented.setTitleTextAttributes([.font: times(.subheadline, bold: true)], for: .selected)
+        segmented.setTitleTextAttributes([.font: serif(.subheadline, bold: false)], for: .normal)
+        segmented.setTitleTextAttributes([.font: serif(.subheadline, bold: true)], for: .selected)
     }
 
     // MARK: Haptics
