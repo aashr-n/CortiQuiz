@@ -3,7 +3,7 @@ import SceneKit
 // MARK: - Triangle Mesh
 
 /// Flat triangle list read straight out of an already-loaded SceneKit node, so MRI Quiz can
-/// predict how big a structure will look in a slice without re-reading its OBJ from disk.
+/// predict how big a structure will look in a slice without re-reading its mesh file.
 nonisolated struct TriangleMesh: Sendable {
     private(set) var vertices: [SIMD3<Float>] = []
     /// Three vertex indices per triangle.

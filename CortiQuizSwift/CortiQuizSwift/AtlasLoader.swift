@@ -1,7 +1,5 @@
 import SwiftUI
 import SceneKit
-import ModelIO
-import SceneKit.ModelIO
 
 // MARK: - Atlas Loader
 
@@ -26,7 +24,7 @@ nonisolated enum AtlasLoader {
         for e in entries where e.type == "DataSource" {
             if let src = e.source {
                 let objName = src.replacingOccurrences(of: "models/", with: "")
-                    .replacingOccurrences(of: ".vtk", with: ".obj")
+                    .replacingOccurrences(of: ".vtk", with: "." + MeshFile.fileExtension)
                 dsToFile[e.id] = objName
             }
         }
@@ -78,48 +76,5 @@ nonisolated enum AtlasLoader {
         }
         
         return structures
-    }
-}
-
-// MARK: - Model Loader (OBJ → SCNNode)
-
-nonisolated final class ModelCache: @unchecked Sendable {
-    static let shared = ModelCache()
-    private var cache: [String: SCNNode] = [:]
-    private let queue = DispatchQueue(label: "modelcache")
-    
-    /// Returns a deep clone of the cached template. Loading and cloning both happen on the
-    /// serial queue, so two modes loading at once never parse the same file twice or clone
-    /// a template from two threads.
-    func node(for fileName: String) -> SCNNode? {
-        queue.sync {
-            if let cached = cache[fileName] { return Self.deepClone(cached) }
-
-            guard let url = Bundle.main.url(forResource: fileName.replacingOccurrences(of: ".obj", with: ""),
-                                             withExtension: "obj") else {
-                return nil
-            }
-
-            let asset = MDLAsset(url: url)
-            guard asset.count > 0 else { return nil }
-            let node = SCNNode(mdlObject: asset.object(at: 0))
-            node.name = fileName
-            cache[fileName] = node
-            return Self.deepClone(node)
-        }
-    }
-    
-    /// Deep clone: copies geometry + materials so mutations don't bleed across modes
-    static func deepClone(_ node: SCNNode) -> SCNNode {
-        let clone = node.clone()
-        if let geom = clone.geometry {
-            clone.geometry = geom.copy() as? SCNGeometry
-            clone.geometry?.materials = geom.materials.map { $0.copy() as! SCNMaterial }
-        }
-        for child in clone.childNodes {
-            let deepChild = deepClone(child)
-            clone.replaceChildNode(child, with: deepChild)
-        }
-        return clone
     }
 }

@@ -1,7 +1,8 @@
 // Renders the atlas brain from the left, each lobe in a flat ID color, for the app icon's
 // layer masks. Run by make_icon_layers.py, which writes the lobe list this reads.
 //
-// usage: render_lobes <lobes.tsv> <BrainModels dir> <out.png> [size]
+// usage: render_lobes <lobes.tsv> <OBJ dir> <out.png> [size]  (the OBJs are exported from the
+// atlas VTK models by make_icon_layers.py)
 
 import AppKit
 import ModelIO

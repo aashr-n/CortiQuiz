@@ -1,5 +1,9 @@
 # CortiQuiz — To Do
 
+## Binary meshes (2026-11-30) — needs you
+
+1. **Compare the 3D looks with the OBJ build.** The models are now `.cqmesh` files read straight into SceneKit (`MeshLoader.swift`), not OBJs through ModelIO. Vertices and triangles are identical, but the smooth normals and the plain Blinn material are now made by `tools/build_meshes.py` / `MeshFile` rather than by ModelIO, so check the hero brain's outlines, the lit structures in the 3D modes, the x-ray ghost and the MRI cross-sections against a build from before the change.
+
 ## Menu redesign (2026-10-15) — needs you
 
 Details in `codenotes.md` → "Menu Redesign".
@@ -33,21 +37,10 @@ Follow-ups from the 2026-10-04 code review and fixes (details in `codenotes.md` 
    xcodebuild -scheme CortiQuizSwift -destination 'platform=iOS Simulator,name=iPhone 17 Pro' test
    # unit tests only: add -only-testing:CortiQuizSwiftTests
    ```
-   - Watch `SliceClassifierTests/triangleMeshMatchesTheBundledOBJ`. MRI Quiz now reads triangles from the loaded SceneKit geometry instead of re-parsing OBJ files; if that test fails, MRI Quiz will show "Couldn't load the brain atlas."
+   - Watch `SliceClassifierTests/triangleMeshMatchesTheBundledMesh` and `MeshLoaderTests`. MRI Quiz reads triangles from the loaded SceneKit geometry; if those fail, MRI Quiz will show "Couldn't load the brain atlas."
    - The UI tests (one smoke test per mode) have flaked in headless simulators before.
 
-2. **Remove the 107 unused model files (51.7 MB) from the app bundle.**
-   ```bash
-   cd CortiQuizSwift/CortiQuizSwift/BrainModels
-   rm Model_3_*.obj Model_4???_*.obj Model_50??_*_sulcus.obj \
-      Model_302[0-3]_*_colliculus.obj Model_303[0-3]_brachia_*_colliculus.obj \
-      Model_77_left_optic_nerve.obj
-   ```
-   - These are the skin and muscle models (filtered out at runtime) plus duplicate copies of the sulci, colliculi and left optic nerve that the atlas never references (it uses the `…1.obj` versions).
-   - Afterwards, run `AtlasTests/everyBrainStructureHasABundledModel` to confirm nothing needed was removed.
-   - They stay in git history, and `python3 tools/convert_vtk_to_obj.py --all` regenerates every model from the atlas VTK files.
-
-3. **Review and commit.** Nothing from the review fixes is committed.
+2. **Review and commit.** Nothing from the review fixes is committed.
    - Already staged: untracking `.DS_Store` files and the `xcuserdata` plist, the `OBJMeshParser.swift` → `SliceClassifier.swift` rename, and deleting the UI launch-test template.
    - Everything else is unstaged.
    - `CortiQuizSwift.xcodeproj/xcshareddata/xcodecloud/manifest.json` was created by Xcode during a build. Commit it if you use Xcode Cloud; otherwise ignore it.
@@ -55,8 +48,7 @@ Follow-ups from the 2026-10-04 code review and fixes (details in `codenotes.md` 
 ## Not done (deliberately)
 
 - **Real MRI volumes for the MRI modes.** The repo already has a label map (`brainAtlas2017-01/volumes/labels/hncma-atlas.nrrd`, 466 KB) and 1 mm T1/T2 scans (`volumes/imaging/A1_grayT1-1mm_resample.nrrd`, 9 MB). Slices now render filled (see `codenotes.md` → "MRI Mode Overhaul"), but slicing the volumes would add a real grayscale MRI underlay, remove the remaining mesh artifacts (faint outlines behind the cut), and turn tap picking and MRI Quiz slice picking into voxel lookups. This is a new feature, not a fix.
-- **Convert models to binary `.scn`.** Smaller and faster to load than text OBJ, but it changes the asset pipeline and adds many new binary files. Do it after item 2.
-- **Git LFS for `brainAtlas2017-01/` (228 MB).** It only shrinks the repo if history is rewritten and force-pushed.
+- **Git LFS for `brainAtlas2017-01/`** (76 MB in the working tree since the 2026-11-30 trim; 228 MB in history). It only shrinks the clone if history is rewritten and force-pushed.
 - **Cerebellar weighting.** Cerebellar lobule pieces are still about 22% of distinct quiz names. If that's too many, down-weight them in `QuizTargetPicker` (`QuizSupport.swift`).
 
 ## Other projects

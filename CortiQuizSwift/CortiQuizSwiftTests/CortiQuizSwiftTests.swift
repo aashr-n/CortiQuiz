@@ -70,8 +70,10 @@ struct AtlasTests {
 
     @Test func everyBrainStructureHasABundledModel() {
         for s in brain {
-            let name = s.modelFileName!.replacingOccurrences(of: ".obj", with: "")
-            #expect(Bundle.main.url(forResource: name, withExtension: "obj") != nil, "missing model \(name)")
+            let fileName = s.modelFileName!
+            #expect(fileName.hasSuffix("." + MeshFile.fileExtension), "\(fileName)")
+            let name = fileName.replacingOccurrences(of: "." + MeshFile.fileExtension, with: "")
+            #expect(Bundle.main.url(forResource: name, withExtension: MeshFile.fileExtension) != nil, "missing model \(name)")
         }
     }
 
@@ -382,16 +384,17 @@ struct SliceClassifierTests {
         #expect(mesh.indices == [0, 1, 2, 0, 2, 3])
     }
 
-    @Test func triangleMeshMatchesTheBundledOBJ() throws {
-        // Model_17_left_hippocampus.obj has 5,550 `f` lines.
-        let node = try #require(ModelCache.shared.node(for: "Model_17_left_hippocampus.obj"))
+    @Test func triangleMeshMatchesTheBundledMesh() throws {
+        // The atlas hippocampus has 5,550 triangles. MeshLoaderTests compares every vertex
+        // and index against the file.
+        let node = try #require(ModelCache.shared.node(for: "Model_17_left_hippocampus.cqmesh"))
         let mesh = TriangleMesh(node: node)
         #expect(mesh.triangleCount == 5550)
         #expect(mesh.indices.allSatisfy { Int($0) < mesh.vertices.count })
     }
 
     @Test func visibleSlicesMeetTheThresholds() throws {
-        let node = try #require(ModelCache.shared.node(for: "Model_17_left_hippocampus.obj"))
+        let node = try #require(ModelCache.shared.node(for: "Model_17_left_hippocampus.cqmesh"))
         let mesh = TriangleMesh(node: node)
         let (bmin, bmax) = node.boundingBox
         let slices = SliceClassifier.visibleSlices(mesh: mesh, axis: .axial, lower: bmin.z, upper: bmax.z)

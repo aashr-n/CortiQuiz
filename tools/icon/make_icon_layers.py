@@ -33,7 +33,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
 APP = os.path.join(REPO, "CortiQuizSwift", "CortiQuizSwift")
 ATLAS = os.path.join(APP, "atlasStructure.json")
-MODELS = os.path.join(APP, "BrainModels")
+sys.path.insert(0, os.path.dirname(HERE))
+import build_meshes  # noqa: E402  (tools/, for the atlas VTK reader)
+from convert_vtk_to_obj import write_obj  # noqa: E402
 ASSETS = os.path.join(APP, "AppIcon.icon", "Assets")
 
 # Must match render_lobes.swift. The insula peeks out above the temporal lobe; it joins it.
@@ -112,8 +114,16 @@ def render_id_map(rows, workdir):
         f.write("\n".join(f"{model}\t{lobe}" for model, lobe in rows))
     binary = os.path.join(workdir, "render_lobes")
     subprocess.run(["xcrun", "swiftc", "-O", os.path.join(HERE, "render_lobes.swift"), "-o", binary], check=True)
+    # render_lobes loads OBJ through ModelIO; the app bundles binary meshes, so export the
+    # lobes' models from the atlas VTK files (the same OBJs the app used to ship).
+    models = os.path.join(workdir, "models")
+    os.makedirs(models, exist_ok=True)
+    for model in sorted({model for model, _ in rows}):
+        name = model[:-len(".obj")]
+        points, triangles = build_meshes.read_vtk(os.path.join(build_meshes.VTK_DIR, name + ".vtk"))
+        write_obj(points, triangles, os.path.join(models, model))
     out = os.path.join(workdir, "lobes.png")
-    subprocess.run([binary, tsv, MODELS, out, "2048"], check=True)
+    subprocess.run([binary, tsv, models, out, "2048"], check=True)
     return np.array(Image.open(out).convert("RGB")).astype(int)
 
 
