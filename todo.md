@@ -47,7 +47,7 @@ Follow-ups from the 2026-10-04 code review and fixes (details in `codenotes.md` 
 
 ## Not done (deliberately)
 
-- **Real MRI volumes for the MRI modes.** The repo already has a label map (`brainAtlas2017-01/volumes/labels/hncma-atlas.nrrd`, 466 KB) and 1 mm T1/T2 scans (`volumes/imaging/A1_grayT1-1mm_resample.nrrd`, 9 MB). Slices now render filled (see `codenotes.md` → "MRI Mode Overhaul"), but slicing the volumes would add a real grayscale MRI underlay, remove the remaining mesh artifacts (faint outlines behind the cut), and turn tap picking and MRI Quiz slice picking into voxel lookups. This is a new feature, not a fix.
+- **Real MRI volumes for the MRI modes.** The repo already has a label map (`brainAtlas2017-01/volumes/labels/hncma-atlas.nrrd`, 466 KB) and 1 mm T1/T2 scans (`volumes/imaging/A1_grayT1-1mm_resample.nrrd`, 9 MB). Slices now render filled (see `codenotes.md` → "MRI Mode Overhaul"), but slicing the volumes would add a real grayscale MRI underlay, remove the remaining mesh artifacts (faint outlines behind the cut), and turn tap picking and MRI Quiz slice picking into voxel lookups. This is a new feature, not a fix. Plan: [`docs/plan-real-mri.md`](docs/plan-real-mri.md).
 - **Git LFS for `brainAtlas2017-01/`** (76 MB in the working tree since the 2026-11-30 trim; 228 MB in history). It only shrinks the clone if history is rewritten and force-pushed.
 - **Cerebellar weighting.** Cerebellar lobule pieces are still about 22% of distinct quiz names. If that's too many, down-weight them in `QuizTargetPicker` (`QuizSupport.swift`).
 
