@@ -87,8 +87,9 @@ nonisolated enum AnatomyNames {
     /// are FreeSurfer's DK cortical labels).
     private static let cerebrumAndBrainstem: [String: String] = [
         "aqueduct": "cerebral aqueduct",
-        // The midbrain minus its separately labeled nuclei, colliculi and brachia.
-        "part of midbrain": "midbrain",
+        // The midbrain minus its separately labeled nuclei, colliculi and brachia. Named as
+        // a part so it never reads as the whole midbrain (and its own parts).
+        "part of midbrain": "midbrain (tegmentum and peduncles)",
         "brachia of left inferior colliculus": "left brachium of inferior colliculus",
         "brachia of right inferior colliculus": "right brachium of inferior colliculus",
         "brachia of left superior colliculus": "left brachium of superior colliculus",

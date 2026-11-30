@@ -285,6 +285,9 @@ struct FindQuizView: View {
                             vm.handleTap(hits)
                         }, recenterTrigger: vm.recenterTrigger)
                         .accessibilityLabel("3D brain. \(vm.prompt). Tap the structure, or use the Show answer action.")
+                        // Without direct interaction, a VoiceOver double-tap sends a synthetic tap
+                        // at the view's center and would record a miss by accident.
+                        .accessibilityAddTraits(.allowsDirectInteraction)
                         .accessibilityAction(named: "Show answer") { vm.skip() }
 
                         SceneControlsBar(
@@ -327,6 +330,7 @@ struct FindQuizView: View {
                 total: vm.session.answered,
                 bestStreak: vm.session.bestStreak,
                 missed: vm.session.missed,
+                verb: "found",
                 onPlayAgain: { vm.startNewSession() },
                 onDone: done
             )

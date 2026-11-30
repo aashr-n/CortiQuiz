@@ -402,6 +402,8 @@ struct QuizResultsView: View {
     let total: Int
     let bestStreak: Int
     let missed: [String]
+    /// What the player did to each structure ("named" in the name quizzes, "found" in Find it).
+    var verb = "named"
     let onPlayAgain: () -> Void
     let onDone: () -> Void
 
@@ -422,7 +424,7 @@ struct QuizResultsView: View {
             VStack(spacing: 4) {
                 Text(headline)
                     .font(Theme.displayFont)
-                Text("You named \(score) of \(total) structures.")
+                Text("You \(verb) \(score) of \(total) structures.")
                     .font(Theme.bodyFont)
                     .foregroundStyle(Theme.textSecondary)
             }
@@ -439,7 +441,7 @@ struct QuizResultsView: View {
             }
 
             if missed.isEmpty {
-                Label("Every structure named. Try the other quiz next.", systemImage: "sparkles")
+                Label("Every structure \(verb). Try another quiz next.", systemImage: "sparkles")
                     .font(Theme.bodyFont)
                     .foregroundStyle(Theme.textSecondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
